@@ -16,6 +16,7 @@ Requirements: 3.1, 3.2, 3.3
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -63,14 +64,21 @@ _LABEL_TO_CLAIM_TYPE: dict[str, ClaimType] = {
 # that standard NER models often miss.
 
 _SKILL_KEYWORDS: set[str] = {
-    "python", "java", "javascript", "typescript", "c++", "c#", "go", "rust",
-    "sql", "nosql", "mongodb", "postgresql", "mysql", "redis", "docker",
-    "kubernetes", "aws", "azure", "gcp", "react", "angular", "vue", "node",
+    "python", "py", "java", "javascript", "js", "typescript", "ts",
+    "c++", "c#", "go", "rust",
+    "sql", "nosql", "mongodb", "postgresql", "postgres", "mysql", "redis",
+    "docker", "kubernetes", "k8s", "aws", "azure", "gcp",
+    "react", "angular", "vue", "node", "node.js",
     "flask", "django", "fastapi", "spring", "tensorflow", "pytorch", "pandas",
     "numpy", "scikit-learn", "machine learning", "deep learning", "nlp",
     "data science", "devops", "ci/cd", "agile", "scrum", "git", "linux",
     "html", "css", "rest", "graphql", "microservices", "api",
 }
+
+
+def _contains_keyword(text_lower: str, keyword: str) -> bool:
+    """Return True if *keyword* occurs as a standalone token/phrase (avoids substring hits)."""
+    return bool(re.search(r"(?<!\w)" + re.escape(keyword) + r"(?!\w)", text_lower))
 
 _RESPONSIBILITY_KEYWORDS: set[str] = {
     "managed", "led", "developed", "designed", "implemented", "maintained",
@@ -91,18 +99,11 @@ _CERTIFICATION_KEYWORDS: set[str] = {
 }
 
 
-# ── Lazy spaCy loader ────────────────────────────────────────────────────────
-
-_nlp: Any = None
-
-
 def _get_nlp() -> Any:
-    """Load spaCy model lazily (once per process)."""
-    global _nlp
-    if _nlp is None:
-        import spacy
-        _nlp = spacy.load(SPACY_MODEL)
-    return _nlp
+    """Load spaCy model lazily via shared ml_models registry."""
+    from backend.app.services.ml_models import get_spacy_model
+
+    return get_spacy_model(SPACY_MODEL)
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -134,20 +135,37 @@ def extract(*, db: Session, resume: ResumeDocument) -> list[CandidateFact]:
     facts: list[CandidateFact] = []
     seen_spans: set[tuple[int, int]] = set()
 
+    heading_words = {
+        "summary", "objective", "experience", "work experience",
+        "education", "skills", "technical skills", "projects",
+        "certifications", "achievements", "awards", "publications",
+    }
+
     # ── NER-based extraction ──────────────────────────────────────────────
     for ent in doc.ents:
         claim_type = _LABEL_TO_CLAIM_TYPE.get(ent.label_)
         if claim_type is None:
             continue
 
+        claim_text = ent.text.strip()
+        if not claim_text:
+            continue
+        # Skip standalone section headings, pure short numbers, and bare year-range strings
+        if claim_text.lower().rstrip(":") in heading_words:
+            continue
+        if ent.label_ == "CARDINAL" and claim_text.isdigit() and len(claim_text) <= 4:
+            continue
+        if ent.label_ == "DATE" and re.fullmatch(
+            r"\d{4}(?:\s*[–—-]\s*(?:\d{4}|present|current))?",
+            claim_text,
+            flags=re.IGNORECASE,
+        ):
+            continue
+
         span_key = (ent.start_char, ent.end_char)
         if span_key in seen_spans:
             continue
         seen_spans.add(span_key)
-
-        claim_text = ent.text.strip()
-        if not claim_text:
-            continue
 
         fact = CandidateFact(
             candidate_id=resume.candidate_id,
@@ -161,88 +179,47 @@ def extract(*, db: Session, resume: ResumeDocument) -> list[CandidateFact]:
         )
         facts.append(fact)
 
-    # ── Keyword-based extraction (sentence level) ─────────────────────────
+    # ── Keyword-based extraction (line / sentence level) ──────────────────
+
     for sent in doc.sents:
-        sent_text = sent.text.strip()
-        if not sent_text:
-            continue
-        sent_lower = sent_text.lower()
+        for line_match in re.finditer(r"[^\n]+", sent.text):
+            raw_line = line_match.group()
+            stripped_left = len(raw_line) - len(raw_line.lstrip())
+            stripped_right = len(raw_line) - len(raw_line.rstrip())
+            abs_start = sent.start_char + line_match.start() + stripped_left
+            abs_end = sent.start_char + line_match.end() - stripped_right
+            if abs_end <= abs_start:
+                continue
 
-        # Skill keywords
-        for kw in _SKILL_KEYWORDS:
-            if kw in sent_lower:
-                span_key = (sent.start_char, sent.end_char)
-                if span_key not in seen_spans:
-                    seen_spans.add(span_key)
-                    fact = CandidateFact(
-                        candidate_id=resume.candidate_id,
-                        claim_text=sent_text,
-                        original_claim_text=sent_text,
-                        claim_type=ClaimType.SKILL,
-                        source_document_id=resume.id,
-                        source_span={"start": sent.start_char, "end": sent.end_char},
-                        verification_status=VerificationStatus.NEEDS_CONFIRMATION,
-                        metadata_={"keyword": kw},
-                    )
-                    facts.append(fact)
-                break  # one match per sentence is enough
+            sent_text = text[abs_start:abs_end]
+            sent_lower = sent_text.lower()
+            if sent_lower.rstrip(":") in heading_words:
+                continue
 
-        # Responsibility keywords
-        for kw in _RESPONSIBILITY_KEYWORDS:
-            if kw in sent_lower:
-                span_key = (sent.start_char, sent.end_char)
-                if span_key not in seen_spans:
-                    seen_spans.add(span_key)
-                    fact = CandidateFact(
-                        candidate_id=resume.candidate_id,
-                        claim_text=sent_text,
-                        original_claim_text=sent_text,
-                        claim_type=ClaimType.RESPONSIBILITY,
-                        source_document_id=resume.id,
-                        source_span={"start": sent.start_char, "end": sent.end_char},
-                        verification_status=VerificationStatus.NEEDS_CONFIRMATION,
-                        metadata_={"keyword": kw},
-                    )
-                    facts.append(fact)
-                break
-
-        # Achievement keywords
-        for kw in _ACHIEVEMENT_KEYWORDS:
-            if kw in sent_lower:
-                span_key = (sent.start_char, sent.end_char)
-                if span_key not in seen_spans:
-                    seen_spans.add(span_key)
-                    fact = CandidateFact(
-                        candidate_id=resume.candidate_id,
-                        claim_text=sent_text,
-                        original_claim_text=sent_text,
-                        claim_type=ClaimType.ACHIEVEMENT,
-                        source_document_id=resume.id,
-                        source_span={"start": sent.start_char, "end": sent.end_char},
-                        verification_status=VerificationStatus.NEEDS_CONFIRMATION,
-                        metadata_={"keyword": kw},
-                    )
-                    facts.append(fact)
-                break
-
-        # Certification keywords
-        for kw in _CERTIFICATION_KEYWORDS:
-            if kw in sent_lower:
-                span_key = (sent.start_char, sent.end_char)
-                if span_key not in seen_spans:
-                    seen_spans.add(span_key)
-                    fact = CandidateFact(
-                        candidate_id=resume.candidate_id,
-                        claim_text=sent_text,
-                        original_claim_text=sent_text,
-                        claim_type=ClaimType.CERTIFICATION,
-                        source_document_id=resume.id,
-                        source_span={"start": sent.start_char, "end": sent.end_char},
-                        verification_status=VerificationStatus.NEEDS_CONFIRMATION,
-                        metadata_={"keyword": kw},
-                    )
-                    facts.append(fact)
-                break
+            keyword_groups: tuple[tuple[set[str], ClaimType], ...] = (
+                (_SKILL_KEYWORDS, ClaimType.SKILL),
+                (_RESPONSIBILITY_KEYWORDS, ClaimType.RESPONSIBILITY),
+                (_ACHIEVEMENT_KEYWORDS, ClaimType.ACHIEVEMENT),
+                (_CERTIFICATION_KEYWORDS, ClaimType.CERTIFICATION),
+            )
+            for keywords, kw_claim_type in keyword_groups:
+                for kw in keywords:
+                    if _contains_keyword(sent_lower, kw):
+                        span_key = (abs_start, abs_end)
+                        if span_key not in seen_spans:
+                            seen_spans.add(span_key)
+                            fact = CandidateFact(
+                                candidate_id=resume.candidate_id,
+                                claim_text=sent_text,
+                                original_claim_text=sent_text,
+                                claim_type=kw_claim_type,
+                                source_document_id=resume.id,
+                                source_span={"start": abs_start, "end": abs_end},
+                                verification_status=VerificationStatus.NEEDS_CONFIRMATION,
+                                metadata_={"keyword": kw},
+                            )
+                            facts.append(fact)
+                        break  # one match per line is enough
 
     # ── Persist ───────────────────────────────────────────────────────────
     if facts:

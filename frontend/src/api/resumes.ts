@@ -21,3 +21,14 @@ export async function submitManualResume(text: string, candidateId: string): Pro
 export async function getResume(id: string): Promise<ResumeDocumentResponse> {
   return apiRequest<ResumeDocumentResponse>(`/api/resumes/${id}`)
 }
+
+export async function downloadResumeVersion(
+  versionId: string,
+  format: 'txt' | 'pdf',
+): Promise<Blob> {
+  const res = await fetch(`/api/resumes/versions/${versionId}/download?format=${format}`)
+  if (!res.ok) {
+    throw new Error(`Failed to download resume (${res.status})`)
+  }
+  return res.blob()
+}

@@ -16,7 +16,6 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-
 # ── Optimizer configuration ───────────────────────────────────────────────────
 
 
@@ -27,14 +26,16 @@ class OptimizationConfig(BaseModel):
     All four weights must sum to 1.0 (±1e-9 tolerance).
     """
 
-    levenshtein_weight: float = Field(0.25, ge=0.0, le=1.0)
-    changed_statements_weight: float = Field(0.25, ge=0.0, le=1.0)
-    semantic_change_weight: float = Field(0.25, ge=0.0, le=1.0)
-    moved_sections_weight: float = Field(0.25, ge=0.0, le=1.0)
-    threshold: float = Field(0.5, ge=0.0, le=1.0)
+    levenshtein_weight: float = Field(default=0.25, ge=0.0, le=1.0)
+    changed_statements_weight: float = Field(default=0.25, ge=0.0, le=1.0)
+    semantic_change_weight: float = Field(default=0.25, ge=0.0, le=1.0)
+    moved_sections_weight: float = Field(default=0.25, ge=0.0, le=1.0)
+    threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    skill_overlap_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    sbert_weight: float = Field(default=0.5, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
-    def weights_must_sum_to_one(self) -> "OptimizationConfig":
+    def weights_must_sum_to_one(self) -> OptimizationConfig:
         total = (
             self.levenshtein_weight
             + self.changed_statements_weight
@@ -57,7 +58,13 @@ class RecourseGenerateRequest(BaseModel):
     resume_version_id: uuid.UUID
     job_description_id: uuid.UUID
     optimization_config: OptimizationConfig = Field(
-        default_factory=OptimizationConfig
+        default_factory=lambda: OptimizationConfig(
+            levenshtein_weight=0.25,
+            changed_statements_weight=0.25,
+            semantic_change_weight=0.25,
+            moved_sections_weight=0.25,
+            threshold=0.5,
+        )
     )
 
 
@@ -65,14 +72,21 @@ class ProposedEditResponse(BaseModel):
     """JSON shape for a single ProposedEdit in the API response."""
 
     id: uuid.UUID
+    edit_id: uuid.UUID | None = None
     original_text: str
     proposed_text: str
     edit_type: str
     evidence_fact_ids: list[uuid.UUID]
+    evidence_claim_texts: list[str] = Field(default_factory=list)
     job_requirement_ids: list[uuid.UUID]
+    requirement_texts: list[str] = Field(default_factory=list)
     verification_status: str
     edit_cost: float
     score_contribution: float
+    prose_description: str | None = None
+    ats_improvement_reason: str | None = None
+    can_confirm: bool = False
+    can_reject: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -96,6 +110,9 @@ class RecourseGenerateResponse(BaseModel):
 
     recourse_id: uuid.UUID
     status: Literal["feasible", "infeasible"]
+    baseline_score: float | None = None
+    score_delta: float | None = None
+    summary: str | None = None
 
     # Feasible fields
     accepted_edits: list[ProposedEditResponse] | None = None
@@ -108,6 +125,40 @@ class RecourseGenerateResponse(BaseModel):
     detail: str | None = None
     constraints_violated: list[str] | None = None
     partial_result: PartialResult | None = None
+
+
+class RecourseAcceptRequest(BaseModel):
+    """Request body for POST /api/recourse/{resume_version_id}/accept."""
+
+    edit_ids: list[uuid.UUID] = Field(default_factory=list)
+    job_description_id: uuid.UUID | None = None
+    threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    skill_overlap_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    sbert_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    log_experiment: bool = True
+
+    @model_validator(mode="after")
+    def weights_must_sum_to_one(self) -> RecourseAcceptRequest:
+        total = self.skill_overlap_weight + self.sbert_weight
+        if abs(total - 1.0) > 1e-9:
+            raise ValueError(
+                f"skill_overlap_weight + sbert_weight must equal 1.0; got {total:.9f}."
+            )
+        return self
+
+
+class RecourseAcceptResponse(BaseModel):
+    """Response body for POST /api/recourse/{resume_version_id}/accept."""
+
+    resume_version_id: uuid.UUID
+    original_resume_id: uuid.UUID
+    version_number: int
+    content: str
+    ats_score: float | None = None
+    decision: str | None = None
+    score_delta: float | None = None
+    summary: str | None = None
+    experiment_run_id: uuid.UUID | None = None
 
 
 # ── Internal data-transfer objects ───────────────────────────────────────────

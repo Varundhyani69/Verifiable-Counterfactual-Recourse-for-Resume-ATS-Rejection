@@ -3,10 +3,6 @@ ProposedEdit ORM model and its two junction tables.
 
 A ProposedEdit is a single atomic recourse operation (rephrase, surface,
 reorder, normalize, reorganize, remove_redundancy) with full provenance.
-
-Junction tables:
-  proposed_edit_facts        — links edits to their grounding CandidateFacts
-  proposed_edit_requirements — links edits to the JobRequirements they address
 """
 
 from __future__ import annotations
@@ -15,12 +11,11 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Column, Float, ForeignKey, String, Table, Text
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.database import Base
 from backend.app.models.enums import EditType, VerificationStatus
-from backend.app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from backend.app.models.mixins import GUID, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from backend.app.models.candidate_fact import CandidateFact
@@ -34,13 +29,13 @@ proposed_edit_facts = Table(
     Base.metadata,
     Column(
         "proposed_edit_id",
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("proposed_edits.id", ondelete="CASCADE"),
         primary_key=True,
     ),
     Column(
         "candidate_fact_id",
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("candidate_facts.id", ondelete="CASCADE"),
         primary_key=True,
     ),
@@ -52,13 +47,13 @@ proposed_edit_requirements = Table(
     Base.metadata,
     Column(
         "proposed_edit_id",
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("proposed_edits.id", ondelete="CASCADE"),
         primary_key=True,
     ),
     Column(
         "job_requirement_id",
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("job_requirements.id", ondelete="CASCADE"),
         primary_key=True,
     ),
@@ -77,7 +72,7 @@ class ProposedEdit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "proposed_edits"
 
     resume_version_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("resume_versions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,

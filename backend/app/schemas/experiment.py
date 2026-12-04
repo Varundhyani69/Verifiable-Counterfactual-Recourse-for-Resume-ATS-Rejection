@@ -61,13 +61,16 @@ class ExperimentRunCreate(BaseModel):
 
 
 class ExperimentRunSummary(BaseModel):
-    """Six summary fields returned per item in the paginated list."""
+    """Summary fields returned per item in the paginated list."""
 
     id: uuid.UUID
     baseline_method: str
     original_score: float
     final_score: float
+    threshold: float
     decision_flipped: bool
+    total_edit_cost: float
+    grounding_metrics: dict[str, float]
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -120,3 +123,11 @@ class PaginatedResult(BaseModel):
     total: int
     page: int
     page_size: int
+
+
+class RunBaselinesRequest(BaseModel):
+    """Optional target pair for ``POST /api/experiments/run-baselines``."""
+
+    resume_id: uuid.UUID | None = None
+    job_description_id: uuid.UUID | None = None
+    threshold: float | None = Field(default=None, ge=0.0, le=1.0)

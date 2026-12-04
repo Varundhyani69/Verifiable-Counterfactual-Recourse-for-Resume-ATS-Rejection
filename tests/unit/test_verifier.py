@@ -14,26 +14,23 @@ Requirements: 7.1–7.8
 from __future__ import annotations
 
 import uuid
+from typing import Any
 from unittest.mock import MagicMock, patch
-
-import pytest
 
 from backend.app.models.enums import VerificationStatus
 from backend.app.services.verifier import (
     LLMConfig,
     VerificationReport,
     _apply_decision_rules,
-    _entailment_score,
     verify_edit,
 )
-
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
 def _make_fact(
     claim_text: str = "Developed Python microservices",
-    source_span: dict | None = None,
+    source_span: dict[str, int] | None = None,
 ) -> MagicMock:
     fact = MagicMock()
     fact.id = uuid.uuid4()
@@ -46,7 +43,7 @@ def _make_fact(
 def _make_edit(
     proposed_text: str = "Developed Python REST APIs",
     original_text: str = "Built APIs",
-    evidence_facts: list | None = None,
+    evidence_facts: list[Any] | None = None,
 ) -> MagicMock:
     edit = MagicMock()
     edit.id = uuid.uuid4()
@@ -335,3 +332,29 @@ def test_verify_edit_no_facts(
     # Should still return a report without crashing
     assert isinstance(report, VerificationReport)
     assert report.entailment_score == 0.0  # no facts → no entailment
+
+
+@patch("backend.app.services.verifier._get_nli")
+@patch("backend.app.services.verifier._get_nlp")
+def test_canonical_alias_expansion_counts_as_span_overlap(
+    mock_nlp: MagicMock, mock_nli: MagicMock
+) -> None:
+    """Expanding a grounded alias (py -> Python) counts as span-grounded."""
+    import numpy as np
+
+    nlp_mock = MagicMock()
+    nlp_mock.return_value.ents = []
+    mock_nlp.return_value = nlp_mock
+
+    nli_mock = MagicMock()
+    nli_mock.predict.return_value = np.array([[0.05, 0.90, 0.05]])
+    mock_nli.return_value = nli_mock
+
+    fact = _make_fact(
+        "Built backend APIs in py and postgres",
+        source_span={"start": 10, "end": 44},
+    )
+    edit = _make_edit(original_text="py", proposed_text="Python", evidence_facts=[fact])
+
+    report = verify_edit(edit, [fact])
+    assert report.assigned_status == VerificationStatus.SUPPORTED.value

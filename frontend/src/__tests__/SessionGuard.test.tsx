@@ -1,9 +1,9 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { SessionContext } from '../session'
+import { SessionContext } from '../sessionContext'
 import { SessionGuard } from '../SessionGuard'
-import type { Session } from '../session'
+import type { Session } from '../sessionContext'
 
 function renderWithGuard(path: string, session: Session) {
   const qc = new QueryClient()

@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=69.0"]
-build-backend = "setuptools.backends.legacy:build"
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "verifiable-counterfactual-recourse"
@@ -79,7 +79,13 @@ ignore = [
 python_version = "3.11"
 strict = true
 ignore_missing_imports = true
+follow_imports = "silent"
 exclude = ["alembic/", "frontend/"]
+
+[[tool.mypy.overrides]]
+module = ["torch", "torch.*", "sentence_transformers", "spacy", "yaml"]
+follow_imports = "skip"
+ignore_missing_imports = true
 
 # ── Pytest ────────────────────────────────────────────────────────────────────
 [tool.pytest.ini_options]

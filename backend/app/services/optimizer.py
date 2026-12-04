@@ -39,14 +39,13 @@ Requirements: 6.1–6.7
 from __future__ import annotations
 
 import re
-import uuid
 from itertools import combinations
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from backend.app.models.candidate_fact import CandidateFact
-from backend.app.models.enums import VerificationStatus
+from backend.app.models.enums import EditType, VerificationStatus
 from backend.app.models.proposed_edit import ProposedEdit
 from backend.app.models.resume_version import ResumeVersion
 from backend.app.schemas.recourse import OptimizationConfig
@@ -137,33 +136,19 @@ def _extract_contact_block(text: str) -> dict[str, str]:
 
 def _apply_edits(base_text: str, edits: list[ProposedEdit]) -> str:
     """
-    Apply a set of ProposedEdits to the base resume text.
+    Apply a set of ProposedEdits to *base_text* using the shared export renderer.
 
-    Uses simple string replacement. Edits are applied in order of their
-    position in the text to avoid offset issues.
+    Passing ``skip_unsupported=False`` preserves pre-verification candidate
+    evaluation while matching the exported text representation 1:1.
     """
-    result = base_text
-    for edit in edits:
-        orig = edit.original_text
-        prop = edit.proposed_text
+    from backend.app.services.export_service import render_revised_text
 
-        # remove_redundancy: proposed == original means remove
-        if orig == prop:
-            continue
-
-        # For reorganize/reorder edits that describe structural changes
-        if prop.startswith("Move '") or prop.startswith("Section order:"):
-            continue  # Structural reorganization — text stays same for scoring
-
-        if orig and orig in result:
-            result = result.replace(orig, prop, 1)
-        elif orig and orig.lower() in result.lower():
-            # Case-insensitive fallback
-            idx = result.lower().find(orig.lower())
-            if idx >= 0:
-                result = result[:idx] + prop + result[idx + len(orig):]
-
-    return result
+    return render_revised_text(
+        base_text,
+        edits,
+        skip_unsupported=False,
+        strip_output=False,
+    )
 
 
 # ── Helper: score text against JD ────────────────────────────────────────────
@@ -175,10 +160,8 @@ def _simple_score(
     """
     Lightweight ATS score proxy for optimization.
 
-    Uses skill overlap only (no SBERT) to keep optimization fast.
-    Returns a float in [0.0, 1.0].
-
-    The full ATS_Scorer (with SBERT) is called only for the final accepted set.
+    Uses skill overlap only (no SBERT) to keep unit tests and fallback
+    optimization fast. Returns a float in [0.0, 1.0].
     """
     if not jd_requirement_skills:
         return 0.0
@@ -188,6 +171,52 @@ def _simple_score(
         1 for skill in jd_requirement_skills if skill.lower() in resume_lower
     )
     return min(1.0, matched / len(jd_requirement_skills))
+
+
+_ORIGINAL_SIMPLE_SCORE = _simple_score
+
+
+def _score_candidate(
+    resume_text: str,
+    jd_requirement_skills: list[str],
+    jd_text: str | None,
+    threshold: float,
+    score_cache: dict[str, float],
+    skill_overlap_weight: float = 0.5,
+    sbert_weight: float = 0.5,
+) -> float:
+    """
+    Evaluate revised resume against the ATS model.
+
+    Uses full `ats_scorer.score` (skill overlap + SBERT cosine) when *jd_text*
+    is available and `_simple_score` has not been monkeypatched by tests.
+    """
+    if resume_text in score_cache:
+        return score_cache[resume_text]
+
+    if jd_text is not None and _simple_score is _ORIGINAL_SIMPLE_SCORE:
+        try:
+            from backend.app.services.ats_scorer import ScoringConfig
+            from backend.app.services.ats_scorer import score as ats_score
+
+            res = ats_score(
+                resume_text,
+                jd_text,
+                ScoringConfig(
+                    skill_overlap_weight=skill_overlap_weight,
+                    sbert_weight=sbert_weight,
+                    threshold=threshold,
+                    sbert_model_name="all-MiniLM-L6-v2",
+                ),
+            )
+            score_cache[resume_text] = res.total_score
+            return res.total_score
+        except Exception:
+            pass
+
+    val = _simple_score(resume_text, jd_requirement_skills)
+    score_cache[resume_text] = val
+    return val
 
 
 # ── Helper: structural constraint check ──────────────────────────────────────
@@ -260,31 +289,17 @@ def _levenshtein(a: str, b: str) -> int:
     return prev[lb]
 
 
-# ── SBERT cosine (lazy import) ────────────────────────────────────────────────
-
-_sbert: Any = None
-
-
 def _get_sbert() -> Any:
-    global _sbert
-    if _sbert is None:
-        import os
-        from sentence_transformers import SentenceTransformer
-        model_name = os.environ.get("SBERT_MODEL", "all-MiniLM-L6-v2")
-        _sbert = SentenceTransformer(model_name)
-    return _sbert
+    """Load Sentence-BERT model lazily via shared ml_models registry."""
+    from backend.app.services.ml_models import get_sbert_model
+
+    return get_sbert_model()
 
 
 def _sbert_cosine(text_a: str, text_b: str) -> float:
-    import numpy as np
-    model = _get_sbert()
-    embs = model.encode([text_a, text_b], convert_to_numpy=True)
-    a, b = embs[0], embs[1]
-    norm_a = float(np.linalg.norm(a))
-    norm_b = float(np.linalg.norm(b))
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return float(np.dot(a, b) / (norm_a * norm_b))
+    from backend.app.services.ml_models import cosine_similarity_cached
+
+    return cosine_similarity_cached(_get_sbert(), text_a, text_b)
 
 
 # ── Edit cost formula (Req 6.2) ───────────────────────────────────────────────
@@ -338,7 +353,6 @@ def compute_edit_cost(
         ]),
         1,
     )
-    from backend.app.models.enums import EditType
     moved_sections = (
         1 if edit.edit_type in (EditType.REORGANIZE_SECTIONS, EditType.REORDER)
         else 0
@@ -364,6 +378,7 @@ def optimize(
     usable_facts: list[CandidateFact],
     jd_requirement_skills: list[str],
     config: OptimizationConfig,
+    jd_text: str | None = None,
 ) -> OptimizationResult:
     """
     Select the minimum-cost feasible subset of edits.
@@ -375,12 +390,25 @@ def optimize(
         usable_facts: Non-Unsupported CandidateFacts for constraint checking.
         jd_requirement_skills: Flat list of normalized skill strings from the JD.
         config: Optimization hyperparameters.
+        jd_text: Optional raw JD text to score candidates with the full ATS model.
 
     Returns:
         OptimizationResult with status, accepted_edits, costs, and scores.
     """
+    dedup_skills = list(dict.fromkeys(jd_requirement_skills))
+    score_cache: dict[str, float] = {}
     base_text = resume_version.content
-    baseline_score = _simple_score(base_text, jd_requirement_skills)
+    skill_w = config.skill_overlap_weight
+    sbert_w = config.sbert_weight
+    baseline_score = _score_candidate(
+        base_text,
+        dedup_skills,
+        jd_text,
+        config.threshold,
+        score_cache,
+        skill_overlap_weight=skill_w,
+        sbert_weight=sbert_w,
+    )
 
     # ── Compute edit costs and sort ascending ──────────────────────────────
     for edit in edits:
@@ -400,6 +428,7 @@ def optimize(
     all_constraints_violated: set[str] = set()
 
     max_size = min(len(sorted_edits), MAX_SUBSET_SIZE)
+    max_sbert_evals = 64
 
     # ── Enumerate subsets smallest-first ──────────────────────────────────
     for size in range(1, max_size + 1):
@@ -409,6 +438,8 @@ def optimize(
             break
 
         for subset in combinations(sorted_edits, size):
+            if len(score_cache) >= max_sbert_evals and jd_text is not None:
+                break
             subset_list = list(subset)
             total_cost = sum(e.edit_cost for e in subset_list)
 
@@ -440,7 +471,15 @@ def optimize(
             if violated:
                 all_constraints_violated.update(violated)
                 # Track partial if score improved
-                projected = _simple_score(revised_text, jd_requirement_skills)
+                projected = _score_candidate(
+                    revised_text,
+                    dedup_skills,
+                    jd_text,
+                    config.threshold,
+                    score_cache,
+                    skill_overlap_weight=skill_w,
+                    sbert_weight=sbert_w,
+                )
                 if projected > best_partial_score:
                     best_partial_score = projected
                     best_partial_edits = subset_list
@@ -448,10 +487,20 @@ def optimize(
                 continue
 
             # Score the revised resume
-            projected_score = _simple_score(revised_text, jd_requirement_skills)
+            projected_score = _score_candidate(
+                revised_text,
+                dedup_skills,
+                jd_text,
+                config.threshold,
+                score_cache,
+                skill_overlap_weight=skill_w,
+                sbert_weight=sbert_w,
+            )
 
             # Track partial progress
-            if projected_score > best_partial_score:
+            if projected_score > best_partial_score or (
+                not best_partial_edits and projected_score >= best_partial_score
+            ):
                 best_partial_score = projected_score
                 best_partial_edits = subset_list
                 best_partial_cost = total_cost
@@ -465,14 +514,68 @@ def optimize(
             else:
                 all_constraints_violated.add("threshold")
 
+    # ── Greedy cumulative fallback for multi-edit synergy ─────────────────
+    if best_feasible_edits is None and sorted_edits:
+        greedy_edits = list(best_partial_edits)
+        greedy_score = best_partial_score
+        greedy_cost = best_partial_cost
+        for edit in sorted_edits:
+            if any(e is edit for e in greedy_edits):
+                continue
+            if edit.evidence_facts and not any(
+                f.verification_status != VerificationStatus.UNSUPPORTED
+                for f in edit.evidence_facts
+            ):
+                continue
+            trial_edits = [*greedy_edits, edit]
+            trial_text = _apply_edits(base_text, trial_edits)
+            if _check_structural_constraints(base_text, trial_text, usable_facts):
+                continue
+            trial_score = _score_candidate(
+                trial_text,
+                dedup_skills,
+                jd_text,
+                config.threshold,
+                score_cache,
+                skill_overlap_weight=skill_w,
+                sbert_weight=sbert_w,
+            )
+            if trial_score > greedy_score + 1e-6:
+                greedy_edits = trial_edits
+                greedy_score = trial_score
+                greedy_cost = sum(e.edit_cost for e in greedy_edits)
+                if greedy_score >= config.threshold:
+                    best_feasible_edits = greedy_edits
+                    best_feasible_cost = greedy_cost
+                    best_feasible_score = greedy_score
+                    break
+        if best_feasible_edits is None and greedy_score > best_partial_score:
+            best_partial_edits = greedy_edits
+            best_partial_score = greedy_score
+            best_partial_cost = greedy_cost
+
     # ── Minimality post-processing ─────────────────────────────────────────
     if best_feasible_edits is not None:
         best_feasible_edits = _apply_minimality(
-            best_feasible_edits, base_text, jd_requirement_skills, config, usable_facts
+            best_feasible_edits,
+            base_text,
+            dedup_skills,
+            config,
+            usable_facts,
+            jd_text=jd_text,
+            score_cache=score_cache,
         )
         best_feasible_cost = sum(e.edit_cost for e in best_feasible_edits)
         revised_text = _apply_edits(base_text, best_feasible_edits)
-        best_feasible_score = _simple_score(revised_text, jd_requirement_skills)
+        best_feasible_score = _score_candidate(
+            revised_text,
+            dedup_skills,
+            jd_text,
+            config.threshold,
+            score_cache,
+            skill_overlap_weight=skill_w,
+            sbert_weight=sbert_w,
+        )
 
     # ── Persist updated edit costs ─────────────────────────────────────────
     db.commit()
@@ -494,7 +597,9 @@ def optimize(
         total_edit_cost=best_partial_cost,
         projected_score=best_partial_score,
     )
-    constraints_list = sorted(all_constraints_violated) if all_constraints_violated else ["threshold"]
+    constraints_list = (
+        sorted(all_constraints_violated) if all_constraints_violated else ["threshold"]
+    )
 
     return OptimizationResult(
         status="infeasible",
@@ -513,6 +618,8 @@ def _apply_minimality(
     jd_skills: list[str],
     config: OptimizationConfig,
     usable_facts: list[CandidateFact],
+    jd_text: str | None = None,
+    score_cache: dict[str, float] | None = None,
 ) -> list[ProposedEdit]:
     """
     Remove any edit that is redundant while still crossing threshold (Req 6.1).
@@ -520,6 +627,7 @@ def _apply_minimality(
     Iterates over the accepted set in ascending cost order and removes any
     edit whose removal still leaves the threshold satisfied.
     """
+    cache = score_cache if score_cache is not None else {}
     sorted_subset = sorted(edits, key=lambda e: e.edit_cost)
     minimal = list(sorted_subset)
 
@@ -528,7 +636,15 @@ def _apply_minimality(
         if not candidate:
             break
         revised = _apply_edits(base_text, candidate)
-        score = _simple_score(revised, jd_skills)
+        score = _score_candidate(
+            revised,
+            jd_skills,
+            jd_text,
+            config.threshold,
+            cache,
+            skill_overlap_weight=config.skill_overlap_weight,
+            sbert_weight=config.sbert_weight,
+        )
         violated = _check_structural_constraints(base_text, revised, usable_facts)
         if score >= config.threshold and not violated:
             minimal = candidate

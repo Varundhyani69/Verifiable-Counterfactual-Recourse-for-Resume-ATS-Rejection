@@ -17,11 +17,10 @@ from tests.yash_support import (
     make_session,
     seed_job_description,
     seed_resume,
-    seed_resume_version,
 )
 
 
-def test_fk_cascade_delete_resume_deletes_facts():
+def test_fk_cascade_delete_resume_deletes_facts() -> None:
     """Deleting a ResumeDocument cascades to CandidateFact rows."""
     db = make_session()
     try:
@@ -58,7 +57,7 @@ def test_fk_cascade_delete_resume_deletes_facts():
         db.close()
 
 
-def test_unique_constraint_resume_version_number():
+def test_unique_constraint_resume_version_number() -> None:
     """Inserting two ResumeVersions with same (resume_id, version_number) raises IntegrityError."""
     db = make_session()
     try:
@@ -87,7 +86,7 @@ def test_unique_constraint_resume_version_number():
         db.close()
 
 
-def test_append_only_experiment_raises_immutable_error():
+def test_append_only_experiment_raises_immutable_error() -> None:
     """Mutating an ExperimentRun after mark_persisted() raises ImmutableRecordError."""
     db = make_session()
     try:

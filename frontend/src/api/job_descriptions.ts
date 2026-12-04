@@ -7,3 +7,7 @@ export async function createJobDescription(text: string): Promise<JobDescription
     body: JSON.stringify({ text }),
   })
 }
+
+export async function getJobDescription(id: string): Promise<JobDescriptionResponse> {
+  return apiRequest<JobDescriptionResponse>(`/api/job-descriptions/${id}`)
+}

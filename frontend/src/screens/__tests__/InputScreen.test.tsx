@@ -2,7 +2,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { SessionContext } from '../../session'
+import { SessionContext } from '../../sessionContext'
 import { ResumeJDInputScreen } from '../ResumeJDInputScreen'
 import { server } from '../../mocks/server'
 
@@ -52,6 +52,39 @@ describe('ResumeJDInputScreen', () => {
   it('submit button is present', () => {
     renderInputScreen()
     expect(screen.getByRole('button', { name: /submit/i })).toBeInTheDocument()
+  })
+
+  it('generates fresh samples on every click and saves the previous one in Old Sample', async () => {
+    try {
+      window.localStorage?.clear?.()
+    } catch {
+      // ignore if storage unavailable in test environment
+    }
+    renderInputScreen()
+    const user = userEvent.setup()
+
+    const newBtn = screen.getByRole('button', { name: /new sample data/i })
+
+    // Old button starts with the classic sample (Alex Rivera)
+    expect(screen.getByRole('button', { name: /old sample \(alex rivera\)/i })).toBeInTheDocument()
+
+    // First click generates Priya Nair; Old Sample keeps Alex Rivera
+    await user.click(newBtn)
+    const firstResume = (screen.getByLabelText(/resume text/i) as HTMLTextAreaElement).value
+    const firstJd = (screen.getByLabelText(/job description/i) as HTMLTextAreaElement).value
+    expect(firstResume).toContain('Priya Nair')
+    expect(screen.getByRole('button', { name: /old sample \(alex rivera\)/i })).toBeInTheDocument()
+
+    // Second click generates Marcus Chen; Priya Nair moves into Old Sample
+    await user.click(newBtn)
+    const secondResume = (screen.getByLabelText(/resume text/i) as HTMLTextAreaElement).value
+    expect(secondResume).toContain('Marcus Chen')
+    expect(secondResume).not.toBe(firstResume)
+
+    const oldBtn = screen.getByRole('button', { name: /old sample \(priya nair\)/i })
+    await user.click(oldBtn)
+    expect((screen.getByLabelText(/resume text/i) as HTMLTextAreaElement).value).toBe(firstResume)
+    expect((screen.getByLabelText(/job description/i) as HTMLTextAreaElement).value).toBe(firstJd)
   })
 
   it('navigates to /evidence on successful submission', async () => {

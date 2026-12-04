@@ -30,7 +30,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 import research_cli
 
-
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 
@@ -328,8 +327,8 @@ class TestCompareSubcommand:
 
             assert result == 0
 
-            with open(output_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            with open(output_path, encoding="utf-8") as out_fh:
+                data = json.load(out_fh)
 
             # Verify top-level keys
             assert "run_ids" in data
@@ -382,8 +381,8 @@ class TestCompareSubcommand:
 
             assert result == 0
 
-            with open(output_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            with open(output_path, encoding="utf-8") as out_fh:
+                data = json.load(out_fh)
 
             expected_flip_rate = 3 / 5
             assert abs(data["comparison"]["flip_rate"] - expected_flip_rate) < 1e-9
@@ -425,8 +424,8 @@ class TestCompareSubcommand:
 
                 research_cli.cmd_compare(args)
 
-            with open(output_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            with open(output_path, encoding="utf-8") as out_fh:
+                data = json.load(out_fh)
 
             by_baseline = data["comparison"]["by_baseline"]
             assert "proposed" in by_baseline
@@ -472,8 +471,8 @@ class TestCompareSubcommand:
             # One valid run found → success
             assert result == 0
 
-            with open(output_path, "r", encoding="utf-8") as fh:
-                data = json.load(fh)
+            with open(output_path, encoding="utf-8") as out_fh:
+                data = json.load(out_fh)
 
             assert data["run_count"] == 1
             assert len(data["errors"]) == 1
@@ -524,10 +523,8 @@ class TestCLIArgumentParsing:
     def test_run_subcommand_parsed(self) -> None:
         """run subcommand populates correct fields."""
         import argparse
-        parser_backup = research_cli.main
 
         # Directly test argument parsing
-        import sys
         test_args = [
             "run",
             "--config", "experiments/config_001.yaml",

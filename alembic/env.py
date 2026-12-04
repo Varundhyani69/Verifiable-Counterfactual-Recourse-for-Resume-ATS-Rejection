@@ -32,7 +32,7 @@ target_metadata = Base.metadata
 # Override sqlalchemy.url with the DATABASE_URL env var so credentials
 # never end up in alembic.ini.
 DATABASE_URL = os.environ.get(
-    "DATABASE_URL", "postgresql://user:password@localhost:5432/recourse_db"
+    "DATABASE_URL", "sqlite:///./recourse_db.sqlite"
 )
 config.set_main_option("sqlalchemy.url", DATABASE_URL)
 

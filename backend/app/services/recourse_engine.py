@@ -37,57 +37,23 @@ from backend.app.models.candidate_fact import CandidateFact
 from backend.app.models.enums import (
     ClaimType,
     EditType,
-    ImportanceLevel,
     VerificationStatus,
 )
 from backend.app.models.job_description import JobDescription
 from backend.app.models.job_requirement import JobRequirement
 from backend.app.models.proposed_edit import ProposedEdit
 from backend.app.models.resume_version import ResumeVersion
+from backend.app.services.jd_analyzer import SKILL_CANON as _JD_SKILL_CANON
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 
 MAX_EDITS = 20
 REPHRASE_SIMILARITY_FLOOR = 0.85
 
-# Skill canonicalization map (mirrors JD analyzer)
+# Skill canonicalization map (merged with JD analyzer's canonical map)
 _SKILL_CANON: dict[str, str] = {
-    "js": "JavaScript",
-    "javascript": "JavaScript",
-    "typescript": "TypeScript",
-    "ts": "TypeScript",
-    "py": "Python",
-    "python": "Python",
-    "ml": "Machine Learning",
-    "dl": "Deep Learning",
-    "nlp": "Natural Language Processing",
-    "k8s": "Kubernetes",
-    "kube": "Kubernetes",
-    "aws": "AWS",
-    "gcp": "Google Cloud Platform",
-    "azure": "Microsoft Azure",
-    "ci/cd": "CI/CD",
-    "css": "CSS",
-    "html": "HTML",
-    "sql": "SQL",
-    "nosql": "NoSQL",
-    "rest": "REST",
-    "api": "API",
+    **_JD_SKILL_CANON,
     "oop": "Object-Oriented Programming",
-    "react": "React",
-    "vue": "Vue.js",
-    "angular": "Angular",
-    "node": "Node.js",
-    "nodejs": "Node.js",
-    "django": "Django",
-    "flask": "Flask",
-    "fastapi": "FastAPI",
-    "spring": "Spring",
-    "docker": "Docker",
-    "git": "Git",
-    "linux": "Linux",
-    "agile": "Agile",
-    "scrum": "Scrum",
 }
 
 # Redundancy phrases — pairs where one phrasing dominates another
@@ -108,36 +74,18 @@ _SECTION_SIGNALS = {
 }
 
 
-# ── spaCy lazy loader ─────────────────────────────────────────────────────────
-
-_nlp: Any = None
-
-
 def _get_nlp() -> Any:
-    """Load spaCy model lazily."""
-    global _nlp
-    if _nlp is None:
-        import os
-        import spacy
-        model = os.environ.get("SPACY_MODEL", "en_core_web_sm")
-        _nlp = spacy.load(model)
-    return _nlp
+    """Load spaCy model lazily via shared ml_models registry."""
+    from backend.app.services.ml_models import get_spacy_model
 
-
-# ── SBERT lazy loader ────────────────────────────────────────────────────────
-
-_sbert: Any = None
+    return get_spacy_model()
 
 
 def _get_sbert() -> Any:
-    """Load Sentence-BERT model lazily."""
-    global _sbert
-    if _sbert is None:
-        import os
-        from sentence_transformers import SentenceTransformer
-        model_name = os.environ.get("SBERT_MODEL", "all-MiniLM-L6-v2")
-        _sbert = SentenceTransformer(model_name)
-    return _sbert
+    """Load Sentence-BERT model lazily via shared ml_models registry."""
+    from backend.app.services.ml_models import get_sbert_model
+
+    return get_sbert_model()
 
 
 # ── Helper: extract named entities from text ─────────────────────────────────
@@ -166,15 +114,9 @@ def _sbert_cosine(text_a: str, text_b: str) -> float:
     Returns a float in [0.0, 1.0].  A score ≥ 0.85 satisfies the rephrase
     semantic preservation requirement (Req 5.4).
     """
-    import numpy as np
-    model = _get_sbert()
-    embs = model.encode([text_a, text_b], convert_to_numpy=True)
-    a, b = embs[0], embs[1]
-    norm_a = float(np.linalg.norm(a))
-    norm_b = float(np.linalg.norm(b))
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return float(np.dot(a, b) / (norm_a * norm_b))
+    from backend.app.services.ml_models import cosine_similarity_cached
+
+    return cosine_similarity_cached(_get_sbert(), text_a, text_b)
 
 
 # ── Fabrication guard ─────────────────────────────────────────────────────────
@@ -182,16 +124,23 @@ def _sbert_cosine(text_a: str, text_b: str) -> float:
 def _passes_fabrication_guard(
     proposed_text: str,
     evidence_entity_set: set[str],
+    evidence_text_lower: str | None = None,
 ) -> bool:
     """
     Return True if every named entity in ``proposed_text`` exists in the
-    Evidence Bank entity set.
+    Evidence Bank entity set (or verbatim in the candidate's Evidence Bank text).
 
     An edit that introduces a new entity not present in any CandidateFact
     violates the fabrication prohibition (Req 5.3, 6.7).
     """
     proposed_entities = _extract_entities(proposed_text)
     new_entities = proposed_entities - evidence_entity_set
+    if new_entities and evidence_text_lower:
+        new_entities = {
+            ent
+            for ent in new_entities
+            if ent not in evidence_text_lower
+        }
     return len(new_entities) == 0
 
 
@@ -225,8 +174,8 @@ def _generate_normalize_terminology_edits(
         if alias == canonical.lower():
             continue  # Already canonical
 
-        # Check if this alias appears in resume text
-        pattern = r"\b" + re.escape(alias) + r"\b"
+        # Check if this alias appears in resume text cleanly bounded
+        pattern = r"(?<!\w)" + re.escape(alias) + r"(?!\w)"
         matches = list(re.finditer(pattern, resume_lower, re.IGNORECASE))
         if not matches:
             continue
@@ -244,15 +193,30 @@ def _generate_normalize_terminology_edits(
         # Find facts that support this skill
         supporting_facts: list[uuid.UUID] = []
         for fact in usable_facts:
-            if alias in fact.claim_text.lower() or canonical.lower() in fact.claim_text.lower():
+            fact_low = fact.claim_text.lower()
+            if re.search(pattern, fact_low, re.IGNORECASE) or (
+                canonical.lower() in fact_low
+            ):
                 supporting_facts.append(fact.id)
 
         if not supporting_facts:
             continue
 
-        # Extract the actual substring from resume
-        match = matches[0]
-        original = resume_text[match.start():match.end()]
+        # Pick a match that isn't already canonical (e.g. "Node" inside "Node.js")
+        # and isn't already immediately preceded by the canonical name
+        chosen_match = None
+        for m in matches:
+            if resume_text[m.start():m.start() + len(canonical)].lower() == canonical.lower():
+                continue
+            ctx_start = max(0, m.start() - len(canonical) - 4)
+            prefix = resume_text[ctx_start:m.start()].lower()
+            if canonical.lower() not in prefix:
+                chosen_match = m
+                break
+        if chosen_match is None:
+            continue
+
+        original = resume_text[chosen_match.start():chosen_match.end()]
         proposed = canonical
 
         if not _passes_fabrication_guard(proposed, evidence_entity_set):
@@ -267,60 +231,85 @@ def _generate_rephrase_edits(
     usable_facts: list[CandidateFact],
     requirements: list[JobRequirement],
     evidence_entity_set: set[str],
+    evidence_text_lower: str = "",
 ) -> list[tuple[str, str, list[uuid.UUID], list[uuid.UUID], float]]:
     """
     Generate rephrase edits.
 
     Proposes adding context from a CandidateFact to match a JobRequirement
-    more clearly. The proposed text adds requirement-relevant phrasing to the
-    original claim, verified to remain ≥ 0.85 cosine similarity.
+    more clearly. Only incorporates skills actually supported by the
+    candidate's Evidence Bank, verified to remain ≥ 0.85 cosine similarity.
     """
     results: list[tuple[str, str, list[uuid.UUID], list[uuid.UUID], float]] = []
     seen_originals: set[str] = set()
+    all_ev_lower = evidence_text_lower or " ".join(
+        f.claim_text.lower() for f in usable_facts
+    )
 
     for req in requirements:
         req_skills_lower = {s.lower() for s in req.normalized_skills}
-        req_text_lower = req.requirement_text.lower()
 
         for fact in usable_facts:
             if fact.claim_type not in (
-                ClaimType.SKILL, ClaimType.RESPONSIBILITY, ClaimType.EXPERIENCE
+                ClaimType.SKILL,
+                ClaimType.RESPONSIBILITY,
+                ClaimType.EXPERIENCE,
+                ClaimType.PROJECT,
+                ClaimType.ACHIEVEMENT,
             ):
                 continue
 
             claim_lower = fact.claim_text.lower()
-            # Check if fact is relevant to this requirement
             fact_tokens = _extract_skill_tokens(fact.claim_text)
             req_tokens = _extract_skill_tokens(req.requirement_text)
             overlap = fact_tokens & req_tokens & req_skills_lower
 
             if not overlap and not any(s in claim_lower for s in req_skills_lower):
-                # Try broader relevance check
                 shared = fact_tokens & req_tokens
                 if len(shared) < 2:
                     continue
 
-            original = fact.claim_text
+            original = fact.claim_text.strip()
             if original in seen_originals:
                 continue
-
-            # Build a clarified rephrase that makes the skill explicit
-            # while preserving meaning
-            if req.normalized_skills:
-                skill = req.normalized_skills[0]
-                # Only rephrase if the skill isn't already prominent
-                if skill.lower() not in claim_lower:
-                    proposed = f"{original} (utilizing {skill})"
-                else:
-                    # Already mentions the skill — make it more action-oriented
-                    proposed = original.replace(
-                        original[:20], original[:20]
-                    )  # no-op placeholder; skip
-                    continue
-            else:
+            # Avoid tacking explanatory clauses onto multi-line blocks, headings,
+            # or raw comma-separated skill lists.
+            if "\n" in original or original.count(",") >= 3 or len(original.split()) < 4:
+                continue
+            first_word = original.lower().split()[0].rstrip(":")
+            if first_word in _SECTION_SIGNALS:
                 continue
 
-            if not _passes_fabrication_guard(proposed, evidence_entity_set):
+            # Find a skill from the requirement that IS grounded in the candidate's
+            # evidence bank (either directly or via canonical alias), but not yet
+            # explicitly stated in this particular claim (nor already as an alias here).
+            chosen_skill: str | None = None
+            for skill in req.normalized_skills:
+                s_low = skill.lower()
+                if s_low in claim_lower:
+                    continue
+                if any(
+                    re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", claim_lower)
+                    and canon.lower() == s_low
+                    for alias, canon in _SKILL_CANON.items()
+                ):
+                    continue
+                if re.search(
+                    r"(?<!\w)" + re.escape(s_low) + r"(?!\w)", all_ev_lower
+                ) or any(
+                    re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", all_ev_lower)
+                    and canon.lower() == s_low
+                    for alias, canon in _SKILL_CANON.items()
+                ):
+                    chosen_skill = skill
+                    break
+
+            if not chosen_skill:
+                continue
+
+            proposed = f"{original} (utilizing {chosen_skill})"
+
+            if not _passes_fabrication_guard(proposed, evidence_entity_set, all_ev_lower):
                 continue
 
             # Validate similarity floor
@@ -354,11 +343,13 @@ def _generate_surface_qualification_edits(
     surfacing the claim to the top of its section.
     """
     results: list[tuple[str, str, list[uuid.UUID], list[uuid.UUID], float]] = []
-    text_lower = resume_text.lower()
+    resume_text.lower()
     total_len = max(len(resume_text), 1)
 
     for fact in usable_facts:
-        if fact.claim_type not in (ClaimType.SKILL, ClaimType.CERTIFICATION, ClaimType.ACHIEVEMENT):
+        if fact.claim_type not in (
+            ClaimType.SKILL, ClaimType.CERTIFICATION, ClaimType.ACHIEVEMENT
+        ):
             continue
 
         claim = fact.claim_text
@@ -374,9 +365,9 @@ def _generate_surface_qualification_edits(
         matching_reqs: list[uuid.UUID] = []
         for req in requirements:
             req_skills = {s.lower() for s in req.normalized_skills}
-            if any(s in claim_lower for s in req_skills):
-                matching_reqs.append(req.id)
-            elif any(token in claim_lower for token in _extract_skill_tokens(req.requirement_text)):
+            if any(s in claim_lower for s in req_skills) or any(
+            token in claim_lower for token in _extract_skill_tokens(req.requirement_text)
+        ):
                 matching_reqs.append(req.id)
 
         if not matching_reqs:
@@ -511,7 +502,12 @@ def _generate_reorganize_sections_edits(
 
     # Score each section against requirements
     req_skills_all = {s.lower() for req in requirements for s in req.normalized_skills}
-    req_types = {req.requirement_type.value for req in requirements}
+    req_types = {
+        str(req.requirement_type.value)
+        if hasattr(req.requirement_type, "value")
+        else str(req.requirement_type)
+        for req in requirements
+    }
 
     scored_sections: list[tuple[str, int, float]] = []
     for heading, line_idx in sections:
@@ -540,8 +536,11 @@ def _generate_reorganize_sections_edits(
     # Find matching requirements
     matching_reqs = [
         req.id for req in requirements
-        if "skill" in req.requirement_type.value or
-        any(s.lower() in best_heading.lower() for s in req.normalized_skills)
+        if "skill" in (
+            req.requirement_type.value
+            if hasattr(req.requirement_type, "value")
+            else str(req.requirement_type)
+        ) or any(s.lower() in best_heading.lower() for s in req.normalized_skills)
     ][:3]
 
     if not matching_reqs:
@@ -553,7 +552,11 @@ def _generate_reorganize_sections_edits(
     # Supporting facts from the relevant section
     supporting_facts = [
         f.id for f in usable_facts
-        if f.claim_type == ClaimType.SKILL
+        if (
+            f.claim_type.value
+            if hasattr(f.claim_type, "value")
+            else str(f.claim_type)
+        ) in (ClaimType.SKILL.value, "skill")
     ][:2]
 
     if not supporting_facts:
@@ -587,15 +590,19 @@ def _generate_remove_redundancy_edits(
     sentences = [s.strip() for s in re.split(r"[.!?\n]", resume_text) if len(s.strip()) > 10]
 
     seen_sents: set[str] = set()
-    for i, sent in enumerate(sentences):
+    for _i, sent in enumerate(sentences):
         sent_lower = sent.lower()
 
-        # Check for explicit redundant pattern
+        # Check for explicit redundant pattern (preserving proper capitalization)
         for long_form, short_form in _REDUNDANT_PATTERNS:
-            if long_form in sent_lower:
-                proposed = sent_lower.replace(long_form, short_form)
-                # Title-case restore
-                proposed = sent[:len(sent) - len(sent.lstrip())] + proposed.lstrip()
+            match = re.search(re.escape(long_form), sent, flags=re.IGNORECASE)
+            if match:
+                replacement = (
+                    short_form.capitalize()
+                    if match.group(0)[0].isupper()
+                    else short_form
+                )
+                proposed = sent[:match.start()] + replacement + sent[match.end():]
 
                 matching_reqs = [req.id for req in requirements][:2]
                 supporting_facts = [
@@ -645,23 +652,32 @@ def _estimate_score_contribution(
     proposed_text: str,
     requirements: list[JobRequirement],
     req_ids: list[uuid.UUID],
+    edit_type: EditType | None = None,
 ) -> float:
     """
     Estimate the ATS score delta from applying a single edit.
 
-    Uses skill overlap improvement as a proxy: counts how many requirement
-    skills are newly covered by the proposed text vs the original.
+    Combines newly covered canonical requirement skills with realistic
+    structural/prominence floors for reorganization, ordering, and conciseness.
     """
-    if not proposed_text:
-        return 0.01  # remove_redundancy has small positive contribution
+    structural_floors: dict[EditType, float] = {
+        EditType.SURFACE_QUALIFICATION: 0.05,
+        EditType.REORGANIZE_SECTIONS: 0.04,
+        EditType.REORDER: 0.03,
+        EditType.REMOVE_REDUNDANCY: 0.02,
+    }
+    floor = structural_floors.get(edit_type, 0.01) if edit_type is not None else 0.01
+
+    if not proposed_text or proposed_text == original_text:
+        return floor
 
     addressed_reqs = [r for r in requirements if r.id in req_ids]
     if not addressed_reqs:
-        return 0.01
+        return floor
 
     total_skills = sum(len(r.normalized_skills) for r in addressed_reqs)
     if total_skills == 0:
-        return 0.01
+        return floor
 
     orig_lower = original_text.lower()
     prop_lower = proposed_text.lower()
@@ -673,7 +689,7 @@ def _estimate_score_contribution(
             if skill_l not in orig_lower and skill_l in prop_lower:
                 newly_covered += 1
 
-    return min(0.15, newly_covered / total_skills * 0.15)
+    return min(0.15, max(floor, newly_covered / total_skills * 0.15))
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -754,52 +770,55 @@ def generate(
 
     resume_text = resume_version.content
     evidence_entity_set = _build_evidence_entity_set(usable_facts)
+    evidence_text_lower = " ".join(f.claim_text.lower() for f in usable_facts)
 
-    # ── Generate edit candidates ───────────────────────────────────────────
-    # (original_text, proposed_text, fact_ids, req_ids, score_contribution)
-    raw_candidates: list[tuple[str, str, list[uuid.UUID], list[uuid.UUID], float]] = []
+    # ── Generate edit candidates with explicit EditType provenance ────────
+    # (original_text, proposed_text, fact_ids, req_ids, score_contribution, edit_type)
+    raw_candidates: list[
+        tuple[str, str, list[uuid.UUID], list[uuid.UUID], float, EditType]
+    ] = []
 
     # 1. normalize_terminology — highest value, lowest cost
-    raw_candidates.extend(
-        _generate_normalize_terminology_edits(
-            resume_text, usable_facts, requirements, evidence_entity_set
+    for orig, prop, fids, rids, sc in _generate_normalize_terminology_edits(
+        resume_text, usable_facts, requirements, evidence_entity_set
+    ):
+        raw_candidates.append(
+            (orig, prop, fids, rids, sc, EditType.NORMALIZE_TERMINOLOGY)
         )
-    )
 
     # 2. surface_qualification
-    raw_candidates.extend(
-        _generate_surface_qualification_edits(
-            resume_text, usable_facts, requirements, evidence_entity_set
+    for orig, prop, fids, rids, sc in _generate_surface_qualification_edits(
+        resume_text, usable_facts, requirements, evidence_entity_set
+    ):
+        raw_candidates.append(
+            (orig, prop, fids, rids, sc, EditType.SURFACE_QUALIFICATION)
         )
-    )
 
     # 3. reorder
-    raw_candidates.extend(
-        _generate_reorder_edits(
-            resume_text, usable_facts, requirements, evidence_entity_set
-        )
-    )
+    for orig, prop, fids, rids, sc in _generate_reorder_edits(
+        resume_text, usable_facts, requirements, evidence_entity_set
+    ):
+        raw_candidates.append((orig, prop, fids, rids, sc, EditType.REORDER))
 
     # 4. reorganize_sections
-    raw_candidates.extend(
-        _generate_reorganize_sections_edits(
-            resume_text, usable_facts, requirements, evidence_entity_set
+    for orig, prop, fids, rids, sc in _generate_reorganize_sections_edits(
+        resume_text, usable_facts, requirements, evidence_entity_set
+    ):
+        raw_candidates.append(
+            (orig, prop, fids, rids, sc, EditType.REORGANIZE_SECTIONS)
         )
-    )
 
     # 5. remove_redundancy
-    raw_candidates.extend(
-        _generate_remove_redundancy_edits(
-            resume_text, usable_facts, requirements, evidence_entity_set
-        )
-    )
+    for orig, prop, fids, rids, sc in _generate_remove_redundancy_edits(
+        resume_text, usable_facts, requirements, evidence_entity_set
+    ):
+        raw_candidates.append((orig, prop, fids, rids, sc, EditType.REMOVE_REDUNDANCY))
 
     # 6. rephrase — most expensive, try last so we don't exceed cap
-    raw_candidates.extend(
-        _generate_rephrase_edits(
-            usable_facts, requirements, evidence_entity_set
-        )
-    )
+    for orig, prop, fids, rids, sc in _generate_rephrase_edits(
+        usable_facts, requirements, evidence_entity_set, evidence_text_lower
+    ):
+        raw_candidates.append((orig, prop, fids, rids, sc, EditType.REPHRASE))
 
     if not raw_candidates:
         return [], "infeasible", "no_requirement_match", (
@@ -809,45 +828,23 @@ def generate(
 
     # ── Deduplicate and cap ────────────────────────────────────────────────
     seen: set[tuple[str, str]] = set()
-    unique_candidates: list[tuple[str, str, list[uuid.UUID], list[uuid.UUID], float]] = []
-    for orig, prop, fids, rids, sc in raw_candidates:
+    unique_candidates: list[
+        tuple[str, str, list[uuid.UUID], list[uuid.UUID], float, EditType]
+    ] = []
+    for orig, prop, fids, rids, sc, etype in raw_candidates:
         key = (orig, prop)
         if key in seen:
             continue
         seen.add(key)
-        unique_candidates.append((orig, prop, fids, rids, sc))
+        unique_candidates.append((orig, prop, fids, rids, sc, etype))
 
     # Cap at MAX_EDITS
     unique_candidates = unique_candidates[:MAX_EDITS]
 
-    # ── Determine edit types ───────────────────────────────────────────────
-    def _infer_edit_type(
-        original: str, proposed: str
-    ) -> EditType:
-        """Classify an edit into one of the 6 permitted types."""
-        if not proposed:
-            return EditType.REMOVE_REDUNDANCY
-        if proposed.startswith("[Highlighted]"):
-            return EditType.SURFACE_QUALIFICATION
-        if proposed.startswith("Move '"):
-            return EditType.REORGANIZE_SECTIONS
-        if proposed.startswith("Section order:"):
-            return EditType.REORGANIZE_SECTIONS
-        if "\n" in original and "\n" in proposed:
-            return EditType.REORDER
-        # Check if original term maps to canonical
-        orig_lower = original.lower()
-        for alias, canonical in _SKILL_CANON.items():
-            if orig_lower == alias and proposed == canonical:
-                return EditType.NORMALIZE_TERMINOLOGY
-        # Default to rephrase
-        return EditType.REPHRASE
-
     # ── Persist ProposedEdits ──────────────────────────────────────────────
     persisted_edits: list[ProposedEdit] = []
 
-    for orig, prop, fact_ids, req_ids, sc in unique_candidates:
-        edit_type = _infer_edit_type(orig, prop)
+    for orig, prop, fact_ids, req_ids, _sc, edit_type in unique_candidates:
 
         # Re-validate: all referenced facts must still be non-Unsupported
         valid_fact_ids = [
@@ -867,7 +864,9 @@ def generate(
         if not req_objs:
             continue
 
-        score_contribution = _estimate_score_contribution(orig, prop, requirements, req_ids)
+        score_contribution = _estimate_score_contribution(
+            orig, prop, requirements, req_ids, edit_type=edit_type
+        )
 
         edit = ProposedEdit(
             resume_version_id=resume_version_id,

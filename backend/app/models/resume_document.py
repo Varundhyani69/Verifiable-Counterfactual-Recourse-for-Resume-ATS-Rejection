@@ -1,9 +1,8 @@
 """
 ResumeDocument ORM model.
 
-Represents an uploaded or manually entered resume. Stores the full
-extracted text and character-level source spans so downstream components
-can trace every claim back to its origin location (Req 1.2).
+Stores an uploaded or manually entered resume in extracted text form with
+character-level source spans for downstream traceability (Req 1.2).
 """
 
 from __future__ import annotations
@@ -11,13 +10,12 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import String, Text
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.database import Base
 from backend.app.models.enums import DocumentType
-from backend.app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from backend.app.models.mixins import GUID, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from backend.app.models.candidate_fact import CandidateFact
@@ -28,14 +26,14 @@ class ResumeDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """
     Stores a candidate's resume in its original extracted form.
 
-    source_spans is a JSONB array of {start, end, text} objects preserving
+    source_spans is a JSON array of {start, end, text} objects preserving
     character-level offsets for every extracted text segment.
     """
 
     __tablename__ = "resume_documents"
 
     candidate_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), nullable=False, index=True
+        GUID(), nullable=False, index=True
     )
     filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     document_type: Mapped[DocumentType] = mapped_column(
@@ -45,7 +43,7 @@ class ResumeDocument(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     extracted_text: Mapped[str] = mapped_column(Text, nullable=False)
     source_spans: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSONB, nullable=False, default=list, server_default="[]"
+        JSON, nullable=False, default=list, server_default="[]"
     )
 
     # Relationships

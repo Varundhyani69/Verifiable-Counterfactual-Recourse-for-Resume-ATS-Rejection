@@ -1,22 +1,5 @@
-import React, { createContext, useContext, useState, useCallback } from 'react'
-import type { AnalysisResponse } from './types/analysis'
-import type { RecourseGenerateResponse } from './types/recourse'
-
-export interface Session {
-  resumeId?: string
-  candidateId?: string
-  jobDescriptionId?: string
-  resumeVersionId?: string
-  recourseId?: string
-  analysisResult?: AnalysisResponse
-  recourseResult?: RecourseGenerateResponse
-}
-
-interface SessionContextValue {
-  session: Session
-  setSession: (patch: Partial<Session>) => void
-  clearSession: () => void
-}
+import React, { useState, useCallback } from 'react'
+import { SessionContext, type Session } from './sessionContext'
 
 const STORAGE_KEY = 'ats_session'
 
@@ -28,12 +11,6 @@ function loadSession(): Session {
     return {}
   }
 }
-
-export const SessionContext = createContext<SessionContextValue>({
-  session: {},
-  setSession: () => {},
-  clearSession: () => {},
-})
 
 export function SessionProvider({ children }: { children: React.ReactNode }) {
   const [session, setSessionState] = useState<Session>(loadSession)
@@ -56,8 +33,4 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       {children}
     </SessionContext.Provider>
   )
-}
-
-export function useSession() {
-  return useContext(SessionContext)
 }

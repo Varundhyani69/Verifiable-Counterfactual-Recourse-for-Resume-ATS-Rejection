@@ -11,6 +11,7 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,8 @@ from backend.app.schemas.analysis import (
     AnalysisResponse,
     ScoreBreakdown,
 )
-from backend.app.services.ats_scorer import ScoringConfig, score as ats_score
+from backend.app.services.ats_scorer import ScoringConfig
+from backend.app.services.ats_scorer import score as ats_score
 
 router = APIRouter(tags=["analysis"])
 
@@ -30,7 +32,7 @@ router = APIRouter(tags=["analysis"])
 async def create_analysis(
     body: AnalysisRequest,
     db: Session = Depends(get_db),
-) -> dict:  # type: ignore[type-arg]
+) -> JSONResponse:
     """
     Score a resume against a job description and persist the result.
 
@@ -47,7 +49,7 @@ async def create_analysis(
     # ── Validate resume exists ────────────────────────────────────────────
     resume = db.get(ResumeDocument, body.resume_id)
     if resume is None:
-        return error_response(  # type: ignore[return-value]
+        return error_response(
             "NOT_FOUND",
             f"ResumeDocument '{body.resume_id}' not found.",
             status_code=404,
@@ -56,7 +58,7 @@ async def create_analysis(
     # ── Validate JD exists ────────────────────────────────────────────────
     jd = db.get(JobDescription, body.job_description_id)
     if jd is None:
-        return error_response(  # type: ignore[return-value]
+        return error_response(
             "NOT_FOUND",
             f"JobDescription '{body.job_description_id}' not found.",
             status_code=404,
@@ -78,7 +80,7 @@ async def create_analysis(
         )
     except RuntimeError as exc:
         # SBERT model failure → HTTP 502
-        return error_response(  # type: ignore[return-value]
+        return error_response(
             "SBERT_FAILURE",
             str(exc),
             status_code=502,
@@ -100,10 +102,11 @@ async def create_analysis(
         version_number=version_number,
         content=resume.extracted_text,
         ats_score=result.total_score,
-        decision=result.decision,  # type: ignore[arg-type]
+        decision=result.decision,
     )
     db.add(rv)
     db.flush()
+    db.commit()
 
     # ── Build response ────────────────────────────────────────────────────
     response = AnalysisResponse(
@@ -115,8 +118,12 @@ async def create_analysis(
             semantic_similarity_score=result.semantic_similarity_score,
             weights=result.weights,
             threshold=result.threshold,
+            matched_skills=result.matched_skills,
+            missing_skills=result.missing_skills,
+            gap_to_threshold=result.gap_to_threshold,
+            score_summary=result.score_summary,
         ),
         decision=result.decision,
         disclosure=result.disclosure,
     )
-    return success_response(response.model_dump(mode="json"), status_code=201)  # type: ignore[return-value]
+    return success_response(response.model_dump(mode="json"), status_code=201)
