@@ -1,0 +1,233 @@
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+  border-top: 3px solid var(--primary);
+  border-bottom: 1px solid var(--border);
+  box-shadow: 0 1px 8px rgba(15, 23, 42, 0.04);
+}
+
+.headerInner {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0.75rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  text-decoration: none;
+  color: var(--text-h);
+}
+
+.brandIcon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%);
+  color: white;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 0.95rem;
+  box-shadow: 0 4px 10px rgba(79, 70, 229, 0.3);
+}
+
+.brandTitle {
+  font-family: var(--display);
+  font-weight: 800;
+  font-size: 1rem;
+  letter-spacing: -0.02em;
+  color: var(--text-h);
+}
+
+.brandSub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  display: block;
+}
+
+.navActions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.navLink {
+  text-decoration: none;
+  padding: 0.42rem 0.85rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition: all 0.15s ease;
+}
+
+.navLink:hover {
+  color: var(--text-h);
+  background: var(--surface-subtle);
+}
+
+.navLinkActive {
+  color: var(--primary);
+  background: var(--primary-soft);
+  font-weight: 600;
+}
+
+.resetBtn {
+  padding: 0.42rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.resetBtn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--text-muted);
+}
+
+/* ── Stepper bar ─────────────────────────────────────────────────────────── */
+.stepperWrap {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.stepper {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0.65rem 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  overflow-x: auto;
+}
+
+.stepItem {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: var(--radius-full);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.stepItem:hover:not(.stepDisabled) {
+  background: var(--surface-subtle);
+  color: var(--text-h);
+}
+
+.stepActive {
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--primary-border);
+}
+
+.stepDone {
+  color: var(--success);
+}
+
+.stepDisabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.stepNum {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.stepActive .stepNum {
+  background: var(--primary);
+  color: white;
+}
+
+.stepDone .stepNum {
+  background: var(--success-soft);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.stepConnector {
+  width: 18px;
+  height: 1px;
+  background: var(--border-strong);
+  flex-shrink: 0;
+}
+
+.main {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 1.75rem 1.5rem 3rem;
+}
+
+@media (max-width: 640px) {
+  .headerInner {
+    padding: 0.65rem 1rem;
+  }
+
+  .stepper {
+    padding: 0.5rem 0.75rem;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 0.35rem;
+  }
+
+  .stepItem {
+    padding: 0.25rem 0.55rem;
+    font-size: 0.74rem;
+  }
+
+  .stepConnector {
+    display: none;
+  }
+
+  .main {
+    padding: 1.25rem 1rem 2rem;
+  }
+}
+
+.footer {
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+  padding: 0.9rem 1.5rem;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}

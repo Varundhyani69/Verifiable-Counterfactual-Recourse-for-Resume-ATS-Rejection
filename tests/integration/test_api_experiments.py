@@ -1,9 +1,12 @@
 """Integration tests for experiment logger endpoints (Task 17 — Yash)."""
 
 import uuid
+from collections.abc import Generator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.main import app
@@ -11,7 +14,10 @@ from tests.yash_support import make_session, seed_job_description, seed_resume
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[tuple[TestClient, Session], None, None]:
+    del monkeypatch
     with make_session() as db:
         app.dependency_overrides[get_db] = lambda: db
         try:
@@ -21,7 +27,7 @@ def api(monkeypatch):
             app.dependency_overrides.pop(get_db, None)
 
 
-def _experiment_payload(resume_id: str, jd_id: str) -> dict:
+def _experiment_payload(resume_id: str, jd_id: str) -> dict[str, Any]:
     return {
         "resume_id": resume_id,
         "job_description_id": jd_id,
@@ -42,7 +48,7 @@ def _experiment_payload(resume_id: str, jd_id: str) -> dict:
     }
 
 
-def test_create_experiment_valid(api):
+def test_create_experiment_valid(api: tuple[TestClient, Session]) -> None:
     client, db = api
     resume = seed_resume(db)
     jd = seed_job_description(db)
@@ -56,7 +62,7 @@ def test_create_experiment_valid(api):
     assert "id" in resp.json()["data"]
 
 
-def test_get_experiment(api):
+def test_get_experiment(api: tuple[TestClient, Session]) -> None:
     client, db = api
     resume = seed_resume(db)
     jd = seed_job_description(db)
@@ -77,7 +83,9 @@ def test_get_experiment(api):
     assert data["original_score"] == 0.4
 
 
-def test_create_experiment_invalid_baseline_method(api):
+def test_create_experiment_invalid_baseline_method(
+    api: tuple[TestClient, Session],
+) -> None:
     client, db = api
     resume = seed_resume(db)
     jd = seed_job_description(db)
@@ -90,7 +98,9 @@ def test_create_experiment_invalid_baseline_method(api):
     assert resp.status_code == 422
 
 
-def test_create_experiment_missing_required_field(api):
+def test_create_experiment_missing_required_field(
+    api: tuple[TestClient, Session],
+) -> None:
     client, db = api
     resume = seed_resume(db)
     jd = seed_job_description(db)
@@ -103,7 +113,41 @@ def test_create_experiment_missing_required_field(api):
     assert resp.status_code == 422
 
 
-def test_get_experiment_not_found(api):
+def test_get_experiment_not_found(api: tuple[TestClient, Session]) -> None:
     client, _ = api
     resp = client.get(f"/api/experiments/{uuid.uuid4()}")
     assert resp.status_code == 404
+
+
+def test_run_baselines_generates_original_and_generic_llm(
+    api: tuple[TestClient, Session],
+) -> None:
+    client, db = api
+    resume = seed_resume(db, text_content="Alex Rivera\nSkills\npy, SQL")
+    jd = seed_job_description(db, text_content="Python, Docker, and Kubernetes required.")
+    db.commit()
+
+    resp = client.post(
+        "/api/experiments/run-baselines",
+        json={
+            "resume_id": str(resume.id),
+            "job_description_id": str(jd.id),
+            "threshold": 0.5,
+        },
+    )
+    assert resp.status_code == 201
+    data = resp.json()["data"]
+    assert data["created_count"] == 2
+    methods = {r["baseline_method"] for r in data["runs"]}
+    assert methods == {"original_resume", "generic_llm"}
+
+    # Idempotent on repeat call
+    resp2 = client.post(
+        "/api/experiments/run-baselines",
+        json={
+            "resume_id": str(resume.id),
+            "job_description_id": str(jd.id),
+        },
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["data"]["created_count"] == 0

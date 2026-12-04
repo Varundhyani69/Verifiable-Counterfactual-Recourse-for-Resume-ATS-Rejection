@@ -4,6 +4,10 @@ export interface ScoreBreakdown {
   semantic_similarity_score: number
   weights: Record<string, number>
   threshold: number
+  matched_skills?: string[]
+  missing_skills?: string[]
+  gap_to_threshold?: number
+  score_summary?: string
 }
 
 export interface AnalysisResponse {

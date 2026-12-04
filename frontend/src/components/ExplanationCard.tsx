@@ -16,64 +16,96 @@ function statusBadgeClass(status: string): string {
   return styles.badgeNeeds
 }
 
+function formatEditType(raw: string): string {
+  const labels: Record<string, string> = {
+    normalize_terminology: 'Normalize Terminology',
+    rephrase: 'Clarify & Rephrase',
+    surface_qualification: 'Surface Qualification',
+    reorder: 'Reorder Bullets',
+    reorganize_sections: 'Reorganize Sections',
+    remove_redundancy: 'Remove Redundancy',
+  }
+  return labels[raw] ?? raw
+}
+
 export function ExplanationCard({ edit, onConfirm, onReject }: Props) {
+  const editId = edit.edit_id || (edit as unknown as { id?: string }).id || ''
   const isNeedsConfirmation = edit.verification_status === 'Needs Confirmation'
 
   const confirmMutation = useMutation({
-    mutationFn: () => updateEditStatus(edit.edit_id, 'confirm'),
-    onSuccess: () => onConfirm(edit.edit_id),
+    mutationFn: () => updateEditStatus(editId, 'confirm'),
+    onSuccess: () => onConfirm(editId),
   })
 
   const rejectMutation = useMutation({
-    mutationFn: () => updateEditStatus(edit.edit_id, 'reject'),
-    onSuccess: () => onReject(edit.edit_id),
+    mutationFn: () => updateEditStatus(editId, 'reject'),
+    onSuccess: () => onReject(editId),
   })
 
   const isActing = confirmMutation.isPending || rejectMutation.isPending
 
-  // Zip evidence_fact_ids with evidence_claim_texts for human-readable display
-  const evidenceItems = edit.evidence_fact_ids.map((id, i) => ({
+  const evidenceFactIds = edit.evidence_fact_ids || []
+  const evidenceItems = evidenceFactIds.map((id, i) => ({
     id,
-    text: edit.evidence_claim_texts[i] ?? id,
+    text: edit.evidence_claim_texts?.[i] ?? id,
   }))
 
-  // Zip job_requirement_ids with requirement_texts
-  const requirementItems = edit.job_requirement_ids.map((id, i) => ({
+  const requirementIds = edit.job_requirement_ids || []
+  const requirementItems = requirementIds.map((id, i) => ({
     id,
-    text: edit.requirement_texts[i] ?? id,
+    text: edit.requirement_texts?.[i] ?? id,
   }))
+
+  const scoreContrib = edit.score_contribution ?? 0
+  const editCost = edit.edit_cost ?? 0
+  const proseDesc = edit.prose_description || 'Proposed edit to improve ATS score alignment.'
+  const atsReason = edit.ats_improvement_reason || 'Improves matching requirement keywords and semantic relevance.'
 
   return (
     <div
       className={`${styles.card} ${isNeedsConfirmation ? styles.cardNeedsConfirmation : ''}`}
       data-testid="explanation-card"
     >
-      <div>
-        <span className={`${styles.badge} ${statusBadgeClass(edit.verification_status)}`}>
-          {edit.verification_status}
-        </span>
-        <span className={styles.badge}>{edit.edit_type}</span>
+      <div className={styles.cardHeader}>
+        <div className={styles.badgeGroup}>
+          <span className={`${styles.badge} ${statusBadgeClass(edit.verification_status)}`}>
+            {edit.verification_status}
+          </span>
+          <span className={styles.badge}>{formatEditType(edit.edit_type)}</span>
+          {edit.entailment_score !== undefined && (
+            <span className={styles.entailChip} title={edit.verification_rationale ?? ''}>
+              NLI Entailment: {Math.round(edit.entailment_score * 100)}%
+            </span>
+          )}
+        </div>
+        <div className={styles.metrics}>
+          <span className={styles.metricChip}>+{scoreContrib.toFixed(2)} points</span>
+          <span className={styles.metricCostChip}>Cost: {editCost.toFixed(2)}</span>
+        </div>
       </div>
 
-      {/* Field 1: prose_description */}
-      <p>{edit.prose_description}</p>
+      <p className={styles.prose}>{proseDesc}</p>
 
-      <p style={{ color: '#6b7280', fontSize: '0.85rem' }}>
-        <em>Original:</em> {edit.original_text}
-      </p>
-      <p style={{ color: '#374151', fontSize: '0.85rem' }}>
-        <em>Proposed:</em> {edit.proposed_text}
-      </p>
+      <div className={styles.diffBox}>
+        <div className={styles.diffBefore}>
+          <div className={styles.label}>Original</div>
+          <span>{edit.original_text}</span>
+        </div>
+        <div className={styles.diffAfter}>
+          <div className={styles.label}>Proposed</div>
+          <span>{edit.proposed_text}</span>
+        </div>
+      </div>
 
-      {/* Field 2: ats_improvement_reason */}
-      <div className={styles.label}>Why this helps</div>
-      <p style={{ fontSize: '0.9rem' }}>{edit.ats_improvement_reason}</p>
+      <div>
+        <div className={styles.label}>Why this helps</div>
+        <p style={{ fontSize: '0.9rem' }}>{atsReason}</p>
+      </div>
 
-      {/* Field 3: evidence with human-readable claim texts */}
       {evidenceItems.length > 0 && (
         <div>
           <div className={styles.label}>Evidence</div>
-          <ul style={{ fontSize: '0.85rem', margin: '0.25rem 0' }}>
+          <ul className={styles.list}>
             {evidenceItems.map(item => (
               <li key={item.id}>{item.text}</li>
             ))}
@@ -81,25 +113,16 @@ export function ExplanationCard({ edit, onConfirm, onReject }: Props) {
         </div>
       )}
 
-      {/* Field 4: job requirements with human-readable texts */}
       {requirementItems.length > 0 && (
         <div>
           <div className={styles.label}>Job Requirements</div>
-          <ul style={{ fontSize: '0.85rem', margin: '0.25rem 0' }}>
+          <ul className={styles.list}>
             {requirementItems.map(item => (
               <li key={item.id}>{item.text}</li>
             ))}
           </ul>
         </div>
       )}
-
-      {/* Fields 5 & 6: score_contribution and edit_cost */}
-      <div className={styles.metrics}>
-        <span>+{edit.score_contribution.toFixed(2)} points</span>
-        <span>Cost: {edit.edit_cost.toFixed(2)}</span>
-      </div>
-
-      {/* Field 7: verification_status badge already shown above */}
 
       {isNeedsConfirmation && (
         <div className={styles.actions}>

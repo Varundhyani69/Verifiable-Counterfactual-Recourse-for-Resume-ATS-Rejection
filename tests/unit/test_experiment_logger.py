@@ -15,6 +15,7 @@ Requirements: 10.1–10.8
 from __future__ import annotations
 
 import uuid
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,9 +34,9 @@ from backend.app.schemas.experiment import (
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def _valid_payload(**overrides) -> ExperimentRunCreate:
+def _valid_payload(**overrides: Any) -> ExperimentRunCreate:
     """Build a valid ExperimentRunCreate with sensible defaults."""
-    defaults = {
+    defaults: dict[str, Any] = {
         "resume_id": uuid.uuid4(),
         "job_description_id": uuid.uuid4(),
         "model_configuration": {
@@ -72,7 +73,7 @@ def _valid_payload(**overrides) -> ExperimentRunCreate:
 class TestExperimentRunCreateSchema:
     """Tests for the ExperimentRunCreate Pydantic schema."""
 
-    def test_valid_payload_accepted(self):
+    def test_valid_payload_accepted(self) -> None:
         """A well-formed payload with all 13 fields is accepted."""
         payload = _valid_payload()
         assert payload.resume_id is not None
@@ -87,12 +88,12 @@ class TestExperimentRunCreateSchema:
         assert payload.grounding_metrics is not None
         assert payload.random_seed == 42
 
-    def test_invalid_baseline_method_rejected(self):
+    def test_invalid_baseline_method_rejected(self) -> None:
         """baseline_method outside the enum raises ValueError at schema level."""
         with pytest.raises(ValueError, match="not a valid baseline_method"):
             _valid_payload(baseline_method="invalid_method")
 
-    def test_grounding_rate_below_zero_rejected(self):
+    def test_grounding_rate_below_zero_rejected(self) -> None:
         """Grounding rate < 0.0 raises ValueError."""
         with pytest.raises(ValueError):
             GroundingMetrics(
@@ -101,7 +102,7 @@ class TestExperimentRunCreateSchema:
                 original_fact_preservation_rate=0.5,
             )
 
-    def test_grounding_rate_above_one_rejected(self):
+    def test_grounding_rate_above_one_rejected(self) -> None:
         """Grounding rate > 1.0 raises ValueError."""
         with pytest.raises(ValueError):
             GroundingMetrics(
@@ -110,7 +111,7 @@ class TestExperimentRunCreateSchema:
                 original_fact_preservation_rate=0.5,
             )
 
-    def test_grounding_rate_boundaries_accepted(self):
+    def test_grounding_rate_boundaries_accepted(self) -> None:
         """Boundary values 0.0 and 1.0 are accepted."""
         metrics = GroundingMetrics(
             evidence_grounding_rate=0.0,
@@ -120,13 +121,13 @@ class TestExperimentRunCreateSchema:
         assert metrics.evidence_grounding_rate == 0.0
         assert metrics.unsupported_claim_rate == 1.0
 
-    def test_all_three_baseline_methods_accepted(self):
+    def test_all_three_baseline_methods_accepted(self) -> None:
         """Each of the 3 valid baseline methods is accepted."""
         for method in ("original_resume", "generic_llm", "proposed"):
             payload = _valid_payload(baseline_method=method)
             assert payload.baseline_method == method
 
-    def test_random_seed_optional(self):
+    def test_random_seed_optional(self) -> None:
         """random_seed can be None."""
         payload = _valid_payload(random_seed=None)
         assert payload.random_seed is None
@@ -138,7 +139,7 @@ class TestExperimentRunCreateSchema:
 class TestAppendOnlyImmutability:
     """Tests for append-only enforcement on ExperimentRun."""
 
-    def test_mutation_after_persist_raises_immutable_error(self):
+    def test_mutation_after_persist_raises_immutable_error(self) -> None:
         """Attempting to mutate a field after mark_persisted() raises ImmutableRecordError."""
         run = ExperimentRun(
             resume_id=uuid.uuid4(),
@@ -160,7 +161,7 @@ class TestAppendOnlyImmutability:
         with pytest.raises(ImmutableRecordError):
             run.original_score = 0.99
 
-    def test_mutation_before_persist_allowed(self):
+    def test_mutation_before_persist_allowed(self) -> None:
         """Fields can be set freely before mark_persisted() is called."""
         run = ExperimentRun(
             resume_id=uuid.uuid4(),
@@ -188,7 +189,7 @@ class TestAppendOnlyImmutability:
 class TestExperimentLoggerService:
     """Tests for the experiment_logger service functions."""
 
-    def test_invalid_baseline_raises_422(self):
+    def test_invalid_baseline_raises_422(self) -> None:
         """create_run with invalid baseline_method raises InvalidBaselineMethodError."""
         from backend.app.services import experiment_logger
 
@@ -201,7 +202,7 @@ class TestExperimentLoggerService:
         with pytest.raises(InvalidBaselineMethodError):
             experiment_logger.create_run(db=db, payload=payload)
 
-    def test_get_run_not_found(self):
+    def test_get_run_not_found(self) -> None:
         """get_run with non-existent ID raises ResourceNotFoundError."""
         from backend.app.services import experiment_logger
 

@@ -45,12 +45,15 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+if TYPE_CHECKING:
+    from backend.app.models.candidate_fact import CandidateFact
+    from backend.app.models.job_requirement import JobRequirement
+    from backend.app.models.proposed_edit import ProposedEdit
 
 # ── YAML helper ───────────────────────────────────────────────────────────────
 
@@ -66,14 +69,14 @@ def _load_yaml(path: str) -> dict[str, Any]:
             file=sys.stderr,
         )
         return _simple_yaml_load(path)
-    with open(path, "r", encoding="utf-8") as fh:
+    with open(path, encoding="utf-8") as fh:
         return yaml.safe_load(fh)  # type: ignore[no-any-return]
 
 
 def _simple_yaml_load(path: str) -> dict[str, Any]:
     """Minimal YAML-like loader for flat key: value configs (no PyYAML required)."""
     result: dict[str, Any] = {}
-    with open(path, "r", encoding="utf-8") as fh:
+    with open(path, encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
             if not line or line.startswith("#"):
@@ -192,8 +195,8 @@ def _execute_run(
     config: dict[str, Any],
 ) -> int:
     """Inner execution of the research pipeline."""
-    from backend.app.services import ingestion_service, evidence_extractor
     from backend.app.schemas.experiment import ExperimentRunCreate, GroundingMetrics
+    from backend.app.services import evidence_extractor, ingestion_service
 
     # ── Step 1: Ingest resume ─────────────────────────────────────────────
     print("[run] Step 1/8: Ingesting resume...")
@@ -233,63 +236,73 @@ def _execute_run(
 
     # ── Step 2: Extract evidence ──────────────────────────────────────────
     print("[run] Step 2/8: Extracting evidence...")
+    facts: list[CandidateFact] = []
     try:
         facts = evidence_extractor.extract(db=db, resume=resume_doc)
         print(f"[run]   Extracted {len(facts)} CandidateFacts")
     except Exception as exc:
         print(f"WARNING: Evidence extraction failed: {exc}", file=sys.stderr)
-        facts = []
 
     # ── Step 3: Ingest JD ─────────────────────────────────────────────────
-    print("[run] Step 3/8: Ingesting job description...")
+    print("[run] Step 3/8: Analyzing job description...")
     jd_text = jd_path.read_text(encoding="utf-8", errors="replace").strip()
 
     try:
-        from backend.app.models.job_description import JobDescription
-        from backend.app.models.job_requirement import JobRequirement
-        from backend.app.models.enums import (
-            RequirementType, ImportanceLevel, ExtractionType
-        )
+        from backend.app.services import jd_analyzer
 
-        jd_record = JobDescription(raw_text=jd_text)
-        db.add(jd_record)
-        db.flush()
-
-        # Simple stub: extract skill requirements from comma/newline delimited text
-        # (Full JD_Analyzer is Dhruv's task — we call the stub here)
-        requirements = _stub_extract_requirements(jd_text, jd_record.id, db)
-        db.commit()
-        db.refresh(jd_record)
+        jd_record, requirements = jd_analyzer.analyze(db=db, jd_text=jd_text)
         print(f"[run]   JobDescription ID: {jd_record.id}")
         print(f"[run]   Extracted {len(requirements)} JobRequirements")
     except Exception as exc:
         print(f"ERROR: JD ingestion failed: {exc}", file=sys.stderr)
         return 1
 
-    # ── Step 4: Score resume (ATS scorer stub) ────────────────────────────
-    print("[run] Step 4/8: Scoring resume...")
-    ats_weights = float(model_config.get("ats_skill_weight", 0.5)) if isinstance(model_config, dict) else 0.5
-    threshold = float(
-        model_config.get("threshold", config.get("threshold", 0.5)) if isinstance(model_config, dict)
+    # ── Step 4: Score resume (ATS scorer) ─────────────────────────────────
+    print("[run] Step 4/8: Scoring resume with ATS model...")
+    skill_w = (
+        float(model_config.get("ats_skill_weight", 0.5))
+        if isinstance(model_config, dict)
+        else 0.5
+    )
+    sbert_w = (
+        float(model_config.get("ats_sbert_weight", 1.0 - skill_w))
+        if isinstance(model_config, dict)
+        else (1.0 - skill_w)
+    )
+    sbert_model_name = (
+        str(model_config.get("sbert_model", "all-MiniLM-L6-v2"))
+        if isinstance(model_config, dict)
+        else "all-MiniLM-L6-v2"
+    )
+    raw_threshold = (
+        model_config.get("threshold", config.get("threshold", 0.5))
+        if isinstance(model_config, dict)
         else config.get("threshold", 0.5)
     )
+    threshold = float(raw_threshold)
 
     try:
-        from backend.app.models.resume_version import ResumeVersion
+        from sqlalchemy import func as sqlfunc
+        from sqlalchemy import select
+
         from backend.app.models.enums import ATSDecision
-        from sqlalchemy import select, func as sqlfunc
+        from backend.app.models.resume_version import ResumeVersion
+        from backend.app.services.ats_scorer import ScoringConfig
+        from backend.app.services.ats_scorer import score as ats_score
 
-        # Compute naive skill overlap score
-        resume_lower = resume_doc.extracted_text.lower()
-        jd_skills = [
-            skill.lower()
-            for req in requirements
-            for skill in req.normalized_skills
-        ]
-        matched = sum(1 for s in jd_skills if s in resume_lower)
-        original_score = min(1.0, matched / max(len(jd_skills), 1))
-
-        decision = ATSDecision.PASS if original_score >= threshold else ATSDecision.FAIL
+        scoring_cfg = ScoringConfig(
+            skill_overlap_weight=skill_w,
+            sbert_weight=sbert_w,
+            threshold=threshold,
+            sbert_model_name=sbert_model_name,
+        )
+        score_res = ats_score(
+            resume_text=resume_doc.extracted_text,
+            jd_text=jd_text,
+            config=scoring_cfg,
+        )
+        original_score = score_res.total_score
+        decision = ATSDecision.PASS if score_res.decision == "pass" else ATSDecision.FAIL
 
         # Determine next version number
         max_ver = db.execute(
@@ -314,13 +327,49 @@ def _execute_run(
         print(f"ERROR: ATS scoring failed: {exc}", file=sys.stderr)
         return 1
 
+    if baseline in ("original_resume", "generic_llm"):
+        try:
+            from backend.app.services import baseline_service
+
+            method: Any = baseline
+            run = baseline_service.run_baseline_experiment(
+                db=db,
+                resume_id=resume_doc.id,
+                job_description_id=jd_record.id,
+                baseline_method=method,
+                threshold=threshold,
+                skill_weight=skill_w,
+                sbert_weight=sbert_w,
+                random_seed=seed,
+            )
+            result = {
+                "experiment_run_id": str(run.id),
+                "resume_id": str(resume_doc.id),
+                "job_description_id": str(jd_record.id),
+                "baseline_method": baseline,
+                "original_score": run.original_score,
+                "final_score": run.final_score,
+                "threshold": threshold,
+                "decision_flipped": run.decision_flipped,
+                "total_edit_cost": run.total_edit_cost,
+                "grounding_metrics": run.grounding_metrics,
+                "random_seed": seed,
+            }
+            print("\n[run] ✓ Baseline ExperimentRun created successfully")
+            print(json.dumps(result, indent=2))
+            return 0
+        except Exception as exc:
+            print(f"ERROR: Baseline execution failed: {exc}", file=sys.stderr)
+            return 1
+
     # ── Step 5: Generate recourse ─────────────────────────────────────────
     print("[run] Step 5/8: Generating recourse edits...")
+    edits: list[ProposedEdit] = []
+    re_status = "infeasible"
     try:
         from backend.app.services import recourse_engine
-        from backend.app.schemas.recourse import OptimizationConfig
 
-        edits, re_status, re_reason, re_detail = recourse_engine.generate(
+        edits, re_status, _re_reason, _re_detail = recourse_engine.generate(
             db=db,
             resume_version_id=resume_version.id,
             job_description_id=jd_record.id,
@@ -328,21 +377,40 @@ def _execute_run(
         print(f"[run]   Recourse engine: {re_status} ({len(edits)} edits)")
     except Exception as exc:
         print(f"ERROR: Recourse generation failed: {exc}", file=sys.stderr)
-        edits = []
-        re_status = "infeasible"
 
-    # ── Step 6: Optimize ──────────────────────────────────────────────────
-    print("[run] Step 6/8: Optimizing edit subset...")
+    # ── Step 6: Verify & Optimize ─────────────────────────────────────────
+    print("[run] Step 6/8: Verifying edits & optimizing edit subset...")
     final_score = original_score
     total_edit_cost = 0.0
     decision_flipped = False
     accepted_edit_ids: list[uuid.UUID] = []
 
+    if edits:
+        try:
+            from backend.app.services import verifier as verifier_svc
+
+            verifier_svc.verify_batch(
+                db=db,
+                resume_version_id=resume_version.id,
+                llm_config=None,
+            )
+            db.commit()
+        except Exception as exc:
+            print(f"WARNING: Verification failed: {exc}", file=sys.stderr)
+
     if edits and re_status == "ok":
         try:
+            from backend.app.schemas.recourse import OptimizationConfig
             from backend.app.services import optimizer as optimizer_svc
 
-            edit_cost_weights = model_config.get("edit_cost_weights", {}) if isinstance(model_config, dict) else {}
+            raw_weights: Any = (
+                model_config.get("edit_cost_weights")
+                if isinstance(model_config, dict)
+                else None
+            )
+            edit_cost_weights: dict[str, Any] = (
+                raw_weights if isinstance(raw_weights, dict) else {}
+            )
             opt_config = OptimizationConfig(
                 levenshtein_weight=float(edit_cost_weights.get("levenshtein", 0.25)),
                 changed_statements_weight=float(edit_cost_weights.get("changed_statements", 0.25)),
@@ -355,9 +423,11 @@ def _execute_run(
                 f for f in facts
                 if str(f.verification_status) != "Unsupported"
             ]
-            jd_skill_strs = [
-                skill for req in requirements for skill in req.normalized_skills
-            ]
+            jd_skill_strs = list(
+                dict.fromkeys(
+                    skill for req in requirements for skill in req.normalized_skills
+                )
+            )
 
             opt_result = optimizer_svc.optimize(
                 db=db,
@@ -366,6 +436,7 @@ def _execute_run(
                 usable_facts=usable_facts,
                 jd_requirement_skills=jd_skill_strs,
                 config=opt_config,
+                jd_text=jd_text,
             )
 
             if opt_result.status == "feasible":
@@ -418,8 +489,8 @@ def _execute_run(
     # ── Step 8: Record ExperimentRun ──────────────────────────────────────
     print("[run] Step 8/8: Recording experiment run...")
     try:
-        from backend.app.services import experiment_logger
         from backend.app.schemas.experiment import ExperimentRunCreate, GroundingMetrics
+        from backend.app.services import experiment_logger
 
         # Build model_configuration JSONB
         run_model_config = {
@@ -493,26 +564,26 @@ def _stub_extract_requirements(
     jd_text: str,
     jd_id: uuid.UUID,
     db: Any,
-) -> list[Any]:
+) -> list[JobRequirement]:
     """
     Stub JD requirement extraction.
 
     Creates basic skill requirements from the JD text until Dhruv's
     JD_Analyzer is merged. Extracts comma/newline delimited skill words.
     """
-    from backend.app.models.job_requirement import JobRequirement
-    from backend.app.models.enums import RequirementType, ImportanceLevel, ExtractionType
-
     # Extract simple word-level skills from text
     import re
+
+    from backend.app.models.enums import ExtractionType, ImportanceLevel, RequirementType
+    from backend.app.models.job_requirement import JobRequirement
     skill_patterns = re.findall(r'\b[A-Z][a-zA-Z+#.]+\b', jd_text)
     unique_skills = list(dict.fromkeys(skill_patterns))[:10]  # Max 10 stub skills
 
     if not unique_skills:
         unique_skills = ["Software Development"]
 
-    requirements = []
-    for i, skill in enumerate(unique_skills):
+    requirements: list[JobRequirement] = []
+    for skill in unique_skills:
         req = JobRequirement(
             job_description_id=jd_id,
             requirement_text=f"{skill} experience",
@@ -570,8 +641,8 @@ def _execute_compare(
     run_ids_str: list[str],
     output_path: Path,
 ) -> int:
-    from backend.app.services import experiment_logger
     from backend.app.exceptions import ResourceNotFoundError
+    from backend.app.services import experiment_logger
 
     run_data: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -646,8 +717,8 @@ def _execute_compare(
 
     # ── Per-baseline breakdown ────────────────────────────────────────────
     by_baseline: dict[str, dict[str, Any]] = {}
-    for run in run_data:
-        bm = str(run["baseline_method"])
+    for run_item in run_data:
+        bm = str(run_item["baseline_method"])
         if bm not in by_baseline:
             by_baseline[bm] = {
                 "count": 0,
@@ -656,9 +727,9 @@ def _execute_compare(
                 "total_final_score": 0.0,
             }
         by_baseline[bm]["count"] += 1
-        by_baseline[bm]["flip_count"] += int(run["decision_flipped"])
-        by_baseline[bm]["total_edit_cost"] += run["total_edit_cost"]
-        by_baseline[bm]["total_final_score"] += run["final_score"]
+        by_baseline[bm]["flip_count"] += int(run_item["decision_flipped"])
+        by_baseline[bm]["total_edit_cost"] += run_item["total_edit_cost"]
+        by_baseline[bm]["total_final_score"] += run_item["final_score"]
 
     baseline_summary: dict[str, dict[str, Any]] = {}
     for bm, agg in by_baseline.items():
@@ -767,7 +838,7 @@ def main() -> int:
     compare_parser.set_defaults(func=cmd_compare)
 
     args = parser.parse_args()
-    return args.func(args)
+    return int(args.func(args))
 
 
 if __name__ == "__main__":

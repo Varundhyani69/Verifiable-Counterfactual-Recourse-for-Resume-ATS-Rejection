@@ -122,10 +122,10 @@ _INFERRED_SKILLS = (
 
 @lru_cache(maxsize=1)
 def _get_nlp() -> Any:
-    import spacy
+    from backend.app.services.ml_models import get_spacy_model
 
     try:
-        return spacy.load(os.environ.get("SPACY_MODEL", "en_core_web_sm"))
+        return get_spacy_model(os.environ.get("SPACY_MODEL", "en_core_web_sm"))
     except OSError as exc:
         raise AppError(
             "NLP_UNAVAILABLE", "Install the configured spaCy English model to analyze JDs.", 502

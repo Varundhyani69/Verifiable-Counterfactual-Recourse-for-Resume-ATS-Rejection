@@ -1,9 +1,9 @@
 """Database and NLP fixtures shared by Yash's API and DB-constraint tests."""
 
 import uuid
-from datetime import UTC, datetime
+from typing import cast
 
-from sqlalchemy import JSON, MetaData, Text, create_engine, text
+from sqlalchemy import JSON, MetaData, Table, create_engine, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -11,9 +11,7 @@ from sqlalchemy.pool import StaticPool
 from backend.app.models.candidate_fact import CandidateFact
 from backend.app.models.enums import (
     ATSDecision,
-    ClaimType,
     DocumentType,
-    VerificationStatus,
 )
 from backend.app.models.experiment_run import ExperimentRun, experiment_run_edits
 from backend.app.models.job_description import JobDescription
@@ -28,7 +26,7 @@ from backend.app.models.resume_version import ResumeVersion
 from backend.app.services.ats_scorer import DISCLOSURE, ScoreResult
 
 
-def make_session():
+def make_session() -> Session:
     """Create an in-memory SQLite session with all required tables.
 
     Returns a :class:`sqlalchemy.orm.Session` instance.  ``Session``
@@ -53,12 +51,12 @@ def make_session():
         ProposedEdit,
         ExperimentRun,
     ):
-        table = model.__table__.to_metadata(metadata)
+        table = cast(Table, model.__table__).to_metadata(metadata)
         for column in table.columns:
             if isinstance(column.type, JSONB):
                 column.type = JSON()
             if column.server_default is not None and "gen_random_uuid" in str(
-                column.server_default.arg
+                getattr(column.server_default, "arg", "")
             ):
                 column.server_default = None
 

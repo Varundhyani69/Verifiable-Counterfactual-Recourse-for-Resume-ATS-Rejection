@@ -16,24 +16,21 @@ Requirements: 5.1–5.8
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
-from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from backend.app.models.candidate_fact import CandidateFact
 from backend.app.models.enums import (
     ATSDecision,
     ClaimType,
-    DocumentType,
-    EditType,
-    ImportanceLevel,
     ExtractionType,
+    ImportanceLevel,
     VerificationStatus,
 )
+from backend.app.models.job_requirement import JobRequirement
 from backend.app.services import recourse_engine
-
 
 # ── Test fixtures ─────────────────────────────────────────────────────────────
 
@@ -119,8 +116,8 @@ def _make_db(
 
     # db.get returns rv for any UUID (resume version check), jd_obj for any other
     def db_get(model_cls: Any, pk: Any) -> Any:
-        from backend.app.models.resume_version import ResumeVersion
         from backend.app.models.job_description import JobDescription
+        from backend.app.models.resume_version import ResumeVersion
         if model_cls is ResumeVersion:
             return rv
         if model_cls is JobDescription:
@@ -363,7 +360,7 @@ class TestReorderEdits:
             )
         assert len(result) > 0
         # The proposed text should start with the Python bullet
-        for orig, prop, _, _, _ in result:
+        for _orig, prop, _, _, _ in result:
             if "Built Python microservices" in prop:
                 assert prop.split("\n")[0].strip().startswith("- Built Python microservices")
 
@@ -418,7 +415,9 @@ class TestFabricationGuard:
 
     def test_new_entity_fails_guard(self) -> None:
         evidence_set = {"python"}
-        with patch.object(recourse_engine, "_extract_entities", return_value={"python", "kubernetes"}):
+        with patch.object(
+            recourse_engine, "_extract_entities", return_value={"python", "kubernetes"}
+        ):
             result = recourse_engine._passes_fabrication_guard(
                 "Python and Kubernetes developer", evidence_set
             )
@@ -522,8 +521,8 @@ class TestEditCap:
             with patch.object(recourse_engine, "_passes_fabrication_guard", return_value=True):
                 result = recourse_engine._generate_normalize_terminology_edits(
                     resume_text=resume_text,
-                    usable_facts=facts,
-                    requirements=reqs,
+                    usable_facts=cast(list[CandidateFact], facts),
+                    requirements=cast(list[JobRequirement], reqs),
                     evidence_entity_set=set(),
                 )
         finally:
@@ -592,3 +591,20 @@ class TestUnsupportedFactExclusion:
             for edit in edits:
                 fact_ids = {f.id for f in edit.evidence_facts}
                 assert unsupported_fact.id not in fact_ids or supported_fact.id in fact_ids
+
+
+def test_normalize_terminology_skips_already_canonical_node_js() -> None:
+    """Does not match 'node' inside an already canonical 'Node.js' token."""
+    resume_text = "Built backend services with Node.js and express."
+    facts = [_make_fact("Built services with Node.js", ClaimType.SKILL)]
+    reqs = [_make_requirement("Node.js required", ["Node.js"])]
+
+    with patch.object(recourse_engine, "_passes_fabrication_guard", return_value=True):
+        results = recourse_engine._generate_normalize_terminology_edits(
+            resume_text=resume_text,
+            usable_facts=cast(list[CandidateFact], facts),
+            requirements=cast(list[JobRequirement], reqs),
+            evidence_entity_set=set(),
+        )
+
+    assert all(orig.lower() != "node" for orig, *_rest in results)

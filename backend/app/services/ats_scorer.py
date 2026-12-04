@@ -17,7 +17,6 @@ Requirements: 4.1–4.9
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Any, Literal
 
@@ -30,30 +29,20 @@ DISCLOSURE = (
     "employer's hiring decision."
 )
 
-# ── Lazy SBERT loader ─────────────────────────────────────────────────────────
-
-_sbert_model: Any = None
-_sbert_model_name: str = ""
-
-
 def _get_sbert(model_name: str) -> Any:
     """
-    Load the SBERT model once and reuse it.
+    Load the SBERT model once and reuse it via shared ml_models registry.
 
-    Reloads if the requested model name differs from the cached one.
     Raises RuntimeError (→ 502) when the model cannot be loaded.
     """
-    global _sbert_model, _sbert_model_name
-    if _sbert_model is None or _sbert_model_name != model_name:
-        try:
-            from sentence_transformers import SentenceTransformer  # type: ignore[import]
-            _sbert_model = SentenceTransformer(model_name)
-            _sbert_model_name = model_name
-        except Exception as exc:  # pragma: no cover
-            raise RuntimeError(
-                f"Failed to load SBERT model '{model_name}': {exc}"
-            ) from exc
-    return _sbert_model
+    from backend.app.services.ml_models import get_sbert_model
+
+    try:
+        return get_sbert_model(model_name)
+    except Exception as exc:  # pragma: no cover
+        raise RuntimeError(
+            f"Failed to load SBERT model '{model_name}': {exc}"
+        ) from exc
 
 
 # ── Pydantic data models ──────────────────────────────────────────────────────
@@ -67,13 +56,13 @@ class ScoringConfig(BaseModel):
     threshold must be in [0.0, 1.0].
     """
 
-    skill_overlap_weight: float = Field(0.5, ge=0.0, le=1.0)
-    sbert_weight: float = Field(0.5, ge=0.0, le=1.0)
-    threshold: float = Field(0.5, ge=0.0, le=1.0)
-    sbert_model_name: str = Field("all-MiniLM-L6-v2")
+    skill_overlap_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    sbert_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    sbert_model_name: str = Field(default="all-MiniLM-L6-v2")
 
     @model_validator(mode="after")
-    def weights_must_sum_to_one(self) -> "ScoringConfig":
+    def weights_must_sum_to_one(self) -> ScoringConfig:
         total = self.skill_overlap_weight + self.sbert_weight
         if abs(total - 1.0) > 1e-9:
             raise ValueError(
@@ -96,17 +85,33 @@ class ScoreResult(BaseModel):
     threshold: float
     decision: Literal["pass", "fail"]
     disclosure: str = DISCLOSURE
+    matched_skills: list[str] = Field(default_factory=list)
+    missing_skills: list[str] = Field(default_factory=list)
+    gap_to_threshold: float = 0.0
+    score_summary: str = ""
 
 
 # ── Skill extraction ─────────────────────────────────────────────────────────
 
 
+_COMPOSITE_TECH_RE = re.compile(
+    r"(?<!\w)(?:"
+    r"natural language processing|google cloud platform|object-oriented programming|"
+    r"machine learning|deep learning|microsoft azure|spring boot|rest api|"
+    r"c\+\+|c#|ci/cd|node\.js|vue\.js|asp\.net|\.net|scikit-learn"
+    r")(?!\w)",
+    re.IGNORECASE,
+)
+
+
 def _extract_skill_tokens(text: str) -> set[str]:
     """
-    Return a set of normalised, lower-cased word tokens from *text*.
+    Return a set of normalised, lower-cased skill/domain tokens from *text*.
 
-    Used for Jaccard skill-overlap scoring.  Filters out very short tokens
-    (len < 2) and common stopwords that are not skill names.
+    Preserves multi-word & composite technical terms (``Machine Learning``,
+    ``C++``, ``C#``, ``CI/CD``, ``Node.js``) and filters out stopwords,
+    pure numbers/years/percentages, and generic job-ad/resume prose filler
+    so Jaccard skill overlap reflects actual technical alignment.
     """
     _STOPWORDS = {
         "and", "or", "the", "a", "an", "in", "of", "to", "for", "with",
@@ -119,16 +124,59 @@ def _extract_skill_tokens(text: str) -> set[str]:
         "into", "through", "during", "experience", "years", "year",
         "knowledge", "understanding", "ability", "skills", "skill",
         "work", "working", "strong", "good", "excellent", "proficiency",
+        "proven", "background", "hands", "including", "plus",
+        "required", "preferred", "qualifications", "qualification",
+        "requirements", "requirement", "responsibilities", "responsibility",
+        "summary", "candidate", "position", "role", "company",
+        "desired", "nice", "etc", "looking", "using", "based", "cross",
+        "functional", "workflows", "workflow", "internal", "teams", "team",
+        "developer", "engineer", "engineering", "software", "senior", "junior",
+        "lead", "production", "services", "service", "systems", "system",
+        "pipelines", "pipeline", "solutions", "platforms", "platform",
+        "applications", "application", "projects", "project", "tools", "tooling",
+        "built", "build", "building", "developed", "develop", "developing",
+        "created", "create", "creating", "designed", "design", "designing",
+        "implemented", "implement", "implementing", "maintained", "maintain",
+        "maintaining", "managed", "manage", "managing", "operated", "operate",
+        "operating", "deployed", "deploy", "deploying", "delivered", "deliver",
+        "delivering", "automated", "automate", "automating",
     }
     tokens: set[str] = set()
-    for raw in re.split(r"[\s,;:()\[\]/{}\-+]", text):
-        token = raw.strip(".,;:()\"'").lower()
-        if len(token) >= 2 and token not in _STOPWORDS:
-            tokens.add(token)
+    for match in _COMPOSITE_TECH_RE.finditer(text):
+        tokens.add(re.sub(r"\s+", " ", match.group(0).lower().strip()))
+    cleaned = _COMPOSITE_TECH_RE.sub(" ", text)
+
+    for raw in re.split(r"[\s,;:()\[\]/{}\-+–—]", cleaned):
+        token = raw.strip(".,;:()\"'–—").lower()
+        if len(token) < 2 or token in _STOPWORDS:
+            continue
+        if re.fullmatch(r"\d+(?:[.,]\d+)?%?", token):
+            continue
+        tokens.add(token)
     return tokens
 
 
 # ── Scoring sub-components ────────────────────────────────────────────────────
+
+
+def analyze_skill_alignment(
+    resume_text: str,
+    jd_text: str,
+) -> tuple[float, list[str], list[str]]:
+    """
+    Compute Jaccard skill overlap and return ``(score, matched, missing)``.
+
+    ``matched`` and ``missing`` are deterministically sorted lists of
+    extracted skill/domain tokens to power explainable ATS diagnostics.
+    """
+    resume_skills = _extract_skill_tokens(resume_text)
+    jd_skills = _extract_skill_tokens(jd_text)
+    union = resume_skills | jd_skills
+    if not union:
+        return 0.0, [], []
+    matched = sorted(resume_skills & jd_skills)
+    missing = sorted(jd_skills - resume_skills)
+    return len(matched) / len(union), matched, missing
 
 
 def _skill_overlap(resume_text: str, jd_text: str) -> float:
@@ -138,13 +186,8 @@ def _skill_overlap(resume_text: str, jd_text: str) -> float:
     |intersection| / |union|  →  [0.0, 1.0]
     Returns 0.0 when both sets are empty.
     """
-    resume_skills = _extract_skill_tokens(resume_text)
-    jd_skills = _extract_skill_tokens(jd_text)
-    union = resume_skills | jd_skills
-    if not union:
-        return 0.0
-    intersection = resume_skills & jd_skills
-    return len(intersection) / len(union)
+    overlap, _, _ = analyze_skill_alignment(resume_text, jd_text)
+    return overlap
 
 
 def _semantic_similarity(
@@ -158,31 +201,15 @@ def _semantic_similarity(
     Returns a value in [0.0, 1.0].
     Raises RuntimeError if the model fails to produce an embedding.
     """
-    import numpy as np  # type: ignore[import]
+    from backend.app.services.ml_models import cosine_similarity_cached
 
     model = _get_sbert(model_name)
     try:
-        embeddings = model.encode(
-            [resume_text, jd_text],
-            convert_to_numpy=True,
-            show_progress_bar=False,
-        )
+        return cosine_similarity_cached(model, resume_text, jd_text)
     except Exception as exc:  # pragma: no cover
         raise RuntimeError(
             f"SBERT model failed to produce an embedding: {exc}"
         ) from exc
-
-    vec_a: Any = embeddings[0]
-    vec_b: Any = embeddings[1]
-    norm_a = float(np.linalg.norm(vec_a))
-    norm_b = float(np.linalg.norm(vec_b))
-
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-
-    cosine = float(np.dot(vec_a, vec_b) / (norm_a * norm_b))
-    # Clamp to [0.0, 1.0] — cosine can be slightly negative for orthogonal texts
-    return max(0.0, min(1.0, cosine))
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -210,7 +237,7 @@ def score(
 
     Requirements: 4.1–4.9
     """
-    overlap = _skill_overlap(resume_text, jd_text)
+    overlap, matched, missing = analyze_skill_alignment(resume_text, jd_text)
     semantic = _semantic_similarity(resume_text, jd_text, config.sbert_model_name)
 
     total = (
@@ -221,6 +248,21 @@ def score(
     total = max(0.0, min(1.0, total))
 
     decision: Literal["pass", "fail"] = "pass" if total >= config.threshold else "fail"
+    gap = max(0.0, config.threshold - total)
+
+    if decision == "pass":
+        summary = (
+            f"Cleared the {config.threshold:.0%} threshold at {total:.1%} "
+            f"(Skill Overlap {overlap:.1%} · Semantic Similarity {semantic:.1%}; "
+            f"{len(matched)} matched JD keywords)."
+        )
+    else:
+        top_missing = ", ".join(missing[:5]) if missing else "none detected"
+        summary = (
+            f"{gap:.1%} below the {config.threshold:.0%} threshold "
+            f"(Skill Overlap {overlap:.1%} · Semantic Similarity {semantic:.1%}). "
+            f"Top missing JD terms: {top_missing}."
+        )
 
     return ScoreResult(
         total_score=total,
@@ -233,4 +275,8 @@ def score(
         threshold=config.threshold,
         decision=decision,
         disclosure=DISCLOSURE,
+        matched_skills=matched,
+        missing_skills=missing,
+        gap_to_threshold=round(gap, 4),
+        score_summary=summary,
     )

@@ -15,15 +15,15 @@ Requirements: 6.1–6.7
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from backend.app.models.candidate_fact import CandidateFact
 from backend.app.models.enums import EditType, VerificationStatus
 from backend.app.schemas.recourse import OptimizationConfig
 from backend.app.services import optimizer as opt_svc
-
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
@@ -228,11 +228,6 @@ class TestMinimality:
         jd_skills = ["Python", "AWS"]
 
         # Patch _simple_score: applying edit1 alone crosses threshold
-        scores = {
-            "Python (primary language) developer with AWS and Docker experience.": 0.9,
-            "Python developer with AWS and Docker experience.": 0.3,
-            "Python developer with AWS and Docker experience.\nengineeer": 0.3,
-        }
 
         def mock_score(text: str, skills: list[str]) -> float:
             text_lower = text.lower()
@@ -251,7 +246,7 @@ class TestMinimality:
                 db=db,
                 edits=[edit1, edit2],
                 resume_version=rv,
-                usable_facts=usable_facts,
+                usable_facts=cast(list[CandidateFact], usable_facts),
                 jd_requirement_skills=jd_skills,
                 config=_default_config(threshold=0.7),
             )
@@ -274,8 +269,10 @@ class TestInfeasibleResult:
         edit = _make_edit("developer", "engineer")
         db = _make_db()
 
-        with patch.object(opt_svc, "_simple_score", return_value=0.1):
-            with patch.object(opt_svc, "_sbert_cosine", return_value=0.9):
+        with (
+            patch.object(opt_svc, "_simple_score", return_value=0.1),
+            patch.object(opt_svc, "_sbert_cosine", return_value=0.9),
+        ):
                 result = opt_svc.optimize(
                     db=db,
                     edits=[edit],
@@ -296,8 +293,10 @@ class TestInfeasibleResult:
         edit = _make_edit("developer", "Python engineer")
         db = _make_db()
 
-        with patch.object(opt_svc, "_simple_score", return_value=0.2):
-            with patch.object(opt_svc, "_sbert_cosine", return_value=0.9):
+        with (
+            patch.object(opt_svc, "_simple_score", return_value=0.2),
+            patch.object(opt_svc, "_sbert_cosine", return_value=0.9),
+        ):
                 result = opt_svc.optimize(
                     db=db,
                     edits=[edit],

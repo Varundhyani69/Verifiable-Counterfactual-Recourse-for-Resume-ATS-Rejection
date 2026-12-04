@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { useSession } from './session'
+import { useSession } from './sessionContext'
 
 interface Props {
   children: React.ReactNode

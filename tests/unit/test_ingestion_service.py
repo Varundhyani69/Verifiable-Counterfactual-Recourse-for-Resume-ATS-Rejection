@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import uuid
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,12 +35,12 @@ from backend.app.services import ingestion_service
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def _make_db_mock():
+def _make_db_mock() -> MagicMock:
     """Create a mock DB session with commit/refresh/add semantics."""
     db = MagicMock()
     db.get.return_value = None
 
-    def _refresh(obj):
+    def _refresh(obj: Any) -> None:
         if not hasattr(obj, "id") or obj.id is None:
             obj.id = uuid.uuid4()
 
@@ -54,7 +55,7 @@ def _make_pdf_bytes(text: str = "Hello World") -> bytes:
         doc = fitz.open()
         page = doc.new_page()
         page.insert_text((72, 72), text)
-        data = doc.tobytes()
+        data = bytes(doc.tobytes())
         doc.close()
         return data
     except ImportError:
@@ -82,7 +83,7 @@ def _make_docx_bytes(text: str = "Hello World") -> bytes:
 class TestPDFIngestion:
     """Tests for PDF file ingestion path."""
 
-    def test_pdf_extraction_roundtrip(self):
+    def test_pdf_extraction_roundtrip(self) -> None:
         """PDF with selectable text → extracted_text contains original content."""
         db = _make_db_mock()
         pdf_data = _make_pdf_bytes("Test PDF Content")
@@ -107,7 +108,7 @@ class TestPDFIngestion:
         db.add.assert_called_once()
         db.commit.assert_called_once()
 
-    def test_ocr_fallback_triggers_on_empty_pdf(self):
+    def test_ocr_fallback_triggers_on_empty_pdf(self) -> None:
         """When PyMuPDF returns zero non-whitespace chars, OCR fallback is triggered."""
         db = _make_db_mock()
         candidate_id = uuid.uuid4()
@@ -134,7 +135,7 @@ class TestPDFIngestion:
 class TestDOCXIngestion:
     """Tests for DOCX file ingestion path."""
 
-    def test_docx_extraction_roundtrip(self):
+    def test_docx_extraction_roundtrip(self) -> None:
         """DOCX file → extracted_text contains original paragraph text."""
         db = _make_db_mock()
         docx_data = _make_docx_bytes("Test DOCX Content")
@@ -163,7 +164,7 @@ class TestDOCXIngestion:
 class TestIngestionErrors:
     """Error-path tests: 413, 415, 422 empty, 422 exception."""
 
-    def test_file_too_large_413(self):
+    def test_file_too_large_413(self) -> None:
         """File exceeding MAX_FILE_SIZE_MB raises FileTooLargeError (413)."""
         db = _make_db_mock()
         # 11 MB of zeros
@@ -179,7 +180,7 @@ class TestIngestionErrors:
             )
         assert exc_info.value.http_status == 413
 
-    def test_unsupported_file_type_415(self):
+    def test_unsupported_file_type_415(self) -> None:
         """Non-PDF/DOCX file raises UnsupportedFileTypeError (415)."""
         db = _make_db_mock()
 
@@ -193,7 +194,7 @@ class TestIngestionErrors:
             )
         assert exc_info.value.http_status == 415
 
-    def test_empty_extraction_422(self):
+    def test_empty_extraction_422(self) -> None:
         """File that produces no usable text raises EmptyExtractionError (422)."""
         db = _make_db_mock()
 
@@ -208,7 +209,7 @@ class TestIngestionErrors:
                 )
             assert exc_info.value.http_status == 422
 
-    def test_library_exception_422(self):
+    def test_library_exception_422(self) -> None:
         """Library exception during extraction raises ExtractionFailedError (422)."""
         db = _make_db_mock()
 
@@ -227,7 +228,7 @@ class TestIngestionErrors:
                 )
             assert exc_info.value.http_status == 422
 
-    def test_no_partial_record_on_error(self):
+    def test_no_partial_record_on_error(self) -> None:
         """On error, no ResumeDocument is persisted (db.add never called)."""
         db = _make_db_mock()
 
@@ -249,7 +250,7 @@ class TestIngestionErrors:
 class TestManualIngestion:
     """Tests for manual text ingestion path."""
 
-    def test_manual_1_char_passes(self):
+    def test_manual_1_char_passes(self) -> None:
         """Minimum boundary: 1 character of text is accepted."""
         db = _make_db_mock()
         result = ingestion_service.ingest_manual(
@@ -259,7 +260,7 @@ class TestManualIngestion:
         assert result.extracted_text == "X"
         assert result.filename is None
 
-    def test_manual_50000_chars_passes(self):
+    def test_manual_50000_chars_passes(self) -> None:
         """Maximum boundary: 50,000 characters is accepted."""
         db = _make_db_mock()
         text = "A" * 50_000
@@ -269,7 +270,7 @@ class TestManualIngestion:
         assert result.extracted_text == text
         assert result.source_spans == [{"start": 0, "end": 50_000, "text": text}]
 
-    def test_manual_empty_fails_422(self):
+    def test_manual_empty_fails_422(self) -> None:
         """Empty string raises TextEmptyError (422)."""
         db = _make_db_mock()
         with pytest.raises(TextEmptyError) as exc_info:
@@ -278,7 +279,7 @@ class TestManualIngestion:
             )
         assert exc_info.value.http_status == 422
 
-    def test_manual_whitespace_only_fails_422(self):
+    def test_manual_whitespace_only_fails_422(self) -> None:
         """Whitespace-only text raises TextEmptyError (422)."""
         db = _make_db_mock()
         with pytest.raises(TextEmptyError):
@@ -286,7 +287,7 @@ class TestManualIngestion:
                 db=db, text="   \n\t  ", candidate_id=uuid.uuid4()
             )
 
-    def test_manual_50001_chars_fails_422(self):
+    def test_manual_50001_chars_fails_422(self) -> None:
         """50,001 characters raises TextTooLongError (422)."""
         db = _make_db_mock()
         with pytest.raises(TextTooLongError) as exc_info:
@@ -295,7 +296,7 @@ class TestManualIngestion:
             )
         assert exc_info.value.http_status == 422
 
-    def test_manual_roundtrip_document_type(self):
+    def test_manual_roundtrip_document_type(self) -> None:
         """Manual ingestion produces document_type='manual'."""
         db = _make_db_mock()
         result = ingestion_service.ingest_manual(
@@ -310,7 +311,7 @@ class TestManualIngestion:
 class TestGetResume:
     """Tests for resume retrieval."""
 
-    def test_get_resume_not_found(self):
+    def test_get_resume_not_found(self) -> None:
         """Non-existent resume_id raises ResourceNotFoundError (404)."""
         db = _make_db_mock()
         db.get.return_value = None

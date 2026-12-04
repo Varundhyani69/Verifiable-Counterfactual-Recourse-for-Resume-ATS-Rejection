@@ -61,6 +61,18 @@ export const handlers = [
     }, { status: 201 })
   }),
 
+  http.get('/api/job-descriptions/:id', () => {
+    return HttpResponse.json({
+      data: {
+        id: FAKE_JD_ID,
+        raw_text: 'Python required',
+        requirements: [],
+        warning: null,
+        created_at: new Date().toISOString(),
+      },
+    })
+  }),
+
   http.get('/api/candidates/:candidateId/evidence', () => {
     return HttpResponse.json({
       data: {

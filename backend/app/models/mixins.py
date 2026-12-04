@@ -1,5 +1,7 @@
 """
 SQLAlchemy ORM mixins shared across domain models.
+
+Uses String(36) for UUID columns for SQLite compatibility.
 """
 
 from __future__ import annotations
@@ -8,21 +10,38 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import DateTime, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import DateTime, String, TypeDecorator, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.app.exceptions import ImmutableRecordError
 
 
+class GUID(TypeDecorator[uuid.UUID]):
+    """Platform-independent UUID type stored as String(36)."""
+
+    impl = String(36)
+    cache_ok = True
+
+    def process_bind_param(self, value: Any, dialect: Any) -> str | None:
+        if value is None:
+            return None
+        return str(value)
+
+    def process_result_value(self, value: Any, dialect: Any) -> uuid.UUID | None:
+        if value is None:
+            return None
+        if isinstance(value, uuid.UUID):
+            return value
+        return uuid.UUID(str(value))
+
+
 class UUIDPrimaryKeyMixin:
-    """Adds a server-generated UUID primary key to any model."""
+    """Adds a UUID primary key to any model (stored as String(36) for SQLite compat)."""
 
     id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        GUID(),
         primary_key=True,
         default=uuid.uuid4,
-        server_default=func.gen_random_uuid(),
     )
 
 

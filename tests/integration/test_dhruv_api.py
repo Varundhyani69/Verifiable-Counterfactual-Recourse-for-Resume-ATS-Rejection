@@ -1,9 +1,12 @@
 """Exercise Tasks 7 and 8 through HTTP with persisted records."""
 
 import uuid
+from collections.abc import Generator
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.main import app
@@ -12,7 +15,7 @@ from tests.dhruv_support import make_nlp, make_session, seed_evidence
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[TestClient, Session], None, None]:
     with make_session() as db:
         monkeypatch.setattr(jd_analyzer, "_get_nlp", lambda: make_nlp())
         app.dependency_overrides[get_db] = lambda: db
@@ -23,7 +26,7 @@ def api(monkeypatch):
             app.dependency_overrides.pop(get_db, None)
 
 
-def test_jd_create_and_get(api):
+def test_jd_create_and_get(api: tuple[TestClient, Session]) -> None:
     client, _ = api
     text = "Must have JS and Python. Docker preferred."
     created = client.post("/api/job-descriptions", json={"text": text})
@@ -38,7 +41,7 @@ def test_jd_create_and_get(api):
     assert "warning" not in fetched.json()["data"]
 
 
-def test_jd_zero_requirements_warning(api):
+def test_jd_zero_requirements_warning(api: tuple[TestClient, Session]) -> None:
     client, _ = api
     response = client.post("/api/job-descriptions", json={"text": "Welcome to our company."})
     assert response.status_code == 201
@@ -52,14 +55,16 @@ def test_jd_zero_requirements_warning(api):
     "body",
     [{}, {"text": ""}, {"text": " \n\t"}, {"text": "x" * 10_001}, {"text": None}, {"text": 123}],
 )
-def test_jd_invalid_body_returns_error_envelope(api, body):
+def test_jd_invalid_body_returns_error_envelope(
+    api: tuple[TestClient, Session], body: dict[str, Any]
+) -> None:
     response = api[0].post("/api/job-descriptions", json=body)
     assert response.status_code == 422
     assert set(response.json()) == {"error"}
     assert set(response.json()["error"]) == {"code", "message"}
 
 
-def test_evidence_review_and_patch_round_trip(api):
+def test_evidence_review_and_patch_round_trip(api: tuple[TestClient, Session]) -> None:
     client, db = api
     candidate, facts = seed_evidence(db)
     url = f"/api/candidates/{candidate}/evidence"
@@ -95,7 +100,9 @@ def test_evidence_review_and_patch_round_trip(api):
         {"claim_text": "valid", "verification_status": "invalid"},
     ],
 )
-def test_invalid_patch_changes_nothing(api, patch):
+def test_invalid_patch_changes_nothing(
+    api: tuple[TestClient, Session], patch: dict[str, Any]
+) -> None:
     client, db = api
     candidate, facts = seed_evidence(db)
     url = f"/api/candidates/{candidate}/evidence"
@@ -106,7 +113,7 @@ def test_invalid_patch_changes_nothing(api, patch):
     assert client.get(url).json() == before
 
 
-def test_missing_resources_and_candidate_scope(api):
+def test_missing_resources_and_candidate_scope(api: tuple[TestClient, Session]) -> None:
     client, db = api
     candidate, facts = seed_evidence(db)
     for url in (
@@ -130,6 +137,6 @@ def test_missing_resources_and_candidate_scope(api):
     )
 
 
-def test_invalid_uuid_returns_422(api):
+def test_invalid_uuid_returns_422(api: tuple[TestClient, Session]) -> None:
     assert api[0].get("/api/job-descriptions/not-a-uuid").status_code == 422
     assert api[0].get("/api/candidates/not-a-uuid/evidence").status_code == 422

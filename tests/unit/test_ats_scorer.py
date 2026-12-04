@@ -13,8 +13,9 @@ Requirements: 4.1–4.9
 
 from __future__ import annotations
 
-import pytest
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from backend.app.services.ats_scorer import (
     DISCLOSURE,
@@ -22,7 +23,6 @@ from backend.app.services.ats_scorer import (
     _skill_overlap,
     score,
 )
-
 
 # ── ScoringConfig validation ──────────────────────────────────────────────────
 
@@ -218,3 +218,36 @@ def test_score_result_contains_weights(mock_get_sbert: MagicMock) -> None:
     assert "sbert" in result.weights
     assert result.weights["skill_overlap"] == pytest.approx(0.4)
     assert result.weights["sbert"] == pytest.approx(0.6)
+
+
+def test_skill_overlap_preserves_composite_tokens_and_filters_dates() -> None:
+    """C++, C#, CI/CD stay intact while year ranges & boilerplate filler are excluded."""
+    resume = "2022–2025 Summary: Strong C++, C#, and CI/CD experience."
+    jd = "Required qualifications: C++, C#, CI/CD."
+    assert _skill_overlap(resume, jd) == pytest.approx(1.0)
+
+
+@patch("backend.app.services.ats_scorer._get_sbert")
+def test_score_result_includes_diagnostics(mock_get_sbert: MagicMock) -> None:
+    """ScoreResult populates matched_skills, missing_skills, gap, and summary."""
+    import numpy as np
+
+    mock = MagicMock()
+    mock.encode.return_value = np.array(
+        [np.array([1.0, 0.0, 0.0]), np.array([0.0, 1.0, 0.0])]
+    )
+    mock_get_sbert.return_value = mock
+
+    cfg = ScoringConfig(threshold=0.6)
+    result = score(
+        "Senior Engineer skilled in Machine Learning and Python.",
+        "Machine Learning Engineer with Python, Docker, and Kubernetes.",
+        cfg,
+    )
+    assert "machine learning" in result.matched_skills
+    assert "python" in result.matched_skills
+    assert "docker" in result.missing_skills
+    assert "kubernetes" in result.missing_skills
+    assert result.decision == "fail"
+    assert result.gap_to_threshold > 0.0
+    assert "docker" in result.score_summary.lower()

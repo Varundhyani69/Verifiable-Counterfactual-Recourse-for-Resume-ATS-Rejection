@@ -1,17 +1,22 @@
 export interface ProposedEditResponse {
   id: string
+  edit_id?: string
   original_text: string
   proposed_text: string
   edit_type: string
   evidence_fact_ids: string[]
+  evidence_claim_texts?: string[]
   job_requirement_ids: string[]
+  requirement_texts?: string[]
   verification_status: string
   edit_cost: number
   score_contribution: number
+  prose_description?: string
+  ats_improvement_reason?: string
 }
 
 export interface PartialResult {
-  edits: ExplanationCardResponse[]
+  edits: (ExplanationCardResponse | ProposedEditResponse)[]
   total_edit_cost: number
   projected_score: number
 }
@@ -19,7 +24,10 @@ export interface PartialResult {
 export interface RecourseGenerateResponse {
   recourse_id: string
   status: 'feasible' | 'infeasible'
-  accepted_edits?: ExplanationCardResponse[]
+  baseline_score?: number | null
+  score_delta?: number | null
+  summary?: string | null
+  accepted_edits?: (ExplanationCardResponse | ProposedEditResponse)[]
   total_edit_cost?: number
   projected_score?: number
   projected_decision?: 'pass' | 'fail'
@@ -31,20 +39,23 @@ export interface RecourseGenerateResponse {
 
 export interface ExplanationCardResponse {
   edit_id: string
-  prose_description: string
-  ats_improvement_reason: string
+  id?: string
+  prose_description?: string
+  ats_improvement_reason?: string
   evidence_fact_ids: string[]
-  evidence_claim_texts: string[]
+  evidence_claim_texts?: string[]
   job_requirement_ids: string[]
-  requirement_texts: string[]
+  requirement_texts?: string[]
   score_contribution: number
   edit_cost: number
   verification_status: string
   edit_type: string
   original_text: string
   proposed_text: string
-  can_confirm: boolean
-  can_reject: boolean
+  can_confirm?: boolean
+  can_reject?: boolean
+  entailment_score?: number
+  verification_rationale?: string
 }
 
 export interface AggregateMetricsResponse {
@@ -73,4 +84,16 @@ export interface EditStatusUpdateResponse {
   edit_id: string
   verification_status: string
   action_applied: string
+}
+
+export interface RecourseAcceptResponse {
+  resume_version_id: string
+  original_resume_id: string
+  version_number: number
+  content: string
+  ats_score?: number | null
+  decision?: string | null
+  score_delta?: number | null
+  summary?: string | null
+  experiment_run_id?: string | null
 }

@@ -18,12 +18,9 @@ from typing import Any
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-# Always use the psycopg2 driver explicitly so that SQLAlchemy does not
-# attempt to load the psycopg v3 async driver when the scheme is bare
-# "postgresql://".  The psycopg2-binary package is installed in the dev
-# environment; psycopg (v3) is not.
+# Default to SQLite for easy local development (no PostgreSQL required)
 _RAW_URL: str = os.environ.get(
-    "DATABASE_URL", "postgresql+psycopg2://user:password@localhost:5432/recourse_db"
+    "DATABASE_URL", "sqlite:///./recourse_db.sqlite"
 )
 
 # Normalise bare "postgresql://" → "postgresql+psycopg2://" so that
@@ -45,7 +42,10 @@ _SessionLocal: Any = None
 def _get_engine() -> Any:
     global _engine
     if _engine is None:
-        _engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+        connect_args: dict[str, Any] = {}
+        if DATABASE_URL.startswith("sqlite"):
+            connect_args = {"check_same_thread": False}
+        _engine = create_engine(DATABASE_URL, pool_pre_ping=True, connect_args=connect_args)
     return _engine
 
 
@@ -79,8 +79,8 @@ class _LazySessionLocal:
         return getattr(_get_session_factory(), name)
 
 
-engine = _LazyEngine()  # type: ignore[assignment]
-SessionLocal = _LazySessionLocal()  # type: ignore[assignment]
+engine = _LazyEngine()
+SessionLocal = _LazySessionLocal()
 
 
 class Base(DeclarativeBase):
@@ -95,5 +95,9 @@ def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:
         yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()

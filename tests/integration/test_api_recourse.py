@@ -3,21 +3,21 @@
 """
 
 import uuid
+from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
 from backend.app.exceptions import ResourceNotFoundError
 from backend.app.main import app
 from backend.app.models.enums import EditType, VerificationStatus
 from backend.app.models.proposed_edit import ProposedEdit
-from backend.app.routers import recourse as recourse_router
-from backend.app.services import explanation_service as explanation_svc
-from backend.app.services import recourse_engine, verifier as verifier_svc
+from backend.app.services import recourse_engine
+from backend.app.services import verifier as verifier_svc
 from tests.yash_support import (
     make_session,
-    mock_score_result,
     seed_job_description,
     seed_resume,
     seed_resume_version,
@@ -25,7 +25,7 @@ from tests.yash_support import (
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch: pytest.MonkeyPatch) -> Generator[tuple[TestClient, Session], None, None]:
     with make_session() as db:
         app.dependency_overrides[get_db] = lambda: db
         try:
@@ -35,7 +35,9 @@ def api(monkeypatch):
             app.dependency_overrides.pop(get_db, None)
 
 
-def test_recourse_infeasible_path(api, monkeypatch):
+def test_recourse_infeasible_path(
+    api: tuple[TestClient, Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
     client, db = api
     resume = seed_resume(db)
     jd = seed_job_description(db)
@@ -68,7 +70,9 @@ def test_recourse_infeasible_path(api, monkeypatch):
     assert data["partial_result"]["edits"] == []
 
 
-def test_verify_recourse(api, monkeypatch):
+def test_verify_recourse(
+    api: tuple[TestClient, Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
     client, db = api
     resume = seed_resume(db)
     rv = seed_resume_version(db, resume)
@@ -86,7 +90,9 @@ def test_verify_recourse(api, monkeypatch):
     assert data["verification_reports"] == []
 
 
-def test_verify_recourse_not_found(api, monkeypatch):
+def test_verify_recourse_not_found(
+    api: tuple[TestClient, Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
     client, _ = api
     bad_id = uuid.uuid4()
 
@@ -102,7 +108,9 @@ def test_verify_recourse_not_found(api, monkeypatch):
     assert resp.status_code == 404
 
 
-def test_patch_edit_status_confirm(api, monkeypatch):
+def test_patch_edit_status_confirm(
+    api: tuple[TestClient, Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
     client, db = api
     resume = seed_resume(db)
     rv = seed_resume_version(db, resume)
@@ -132,7 +140,7 @@ def test_patch_edit_status_confirm(api, monkeypatch):
     assert data["action_applied"] == "confirm"
 
 
-def test_patch_edit_status_reject(api):
+def test_patch_edit_status_reject(api: tuple[TestClient, Session]) -> None:
     client, db = api
     resume = seed_resume(db)
     rv = seed_resume_version(db, resume)
@@ -160,7 +168,7 @@ def test_patch_edit_status_reject(api):
     assert data["action_applied"] == "reject"
 
 
-def test_patch_edit_invalid_action(api):
+def test_patch_edit_invalid_action(api: tuple[TestClient, Session]) -> None:
     client, _ = api
     resp = client.patch(
         f"/api/recourse/edits/{uuid.uuid4()}/status",

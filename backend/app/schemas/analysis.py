@@ -12,7 +12,7 @@ Requirements: 4.1–4.9
 from __future__ import annotations
 
 import uuid
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -25,13 +25,13 @@ class ScoringConfigRequest(BaseModel):
     threshold must be in [0.0, 1.0].
     """
 
-    skill_overlap_weight: float = Field(0.5, ge=0.0, le=1.0)
-    sbert_weight: float = Field(0.5, ge=0.0, le=1.0)
-    threshold: float = Field(0.5, ge=0.0, le=1.0)
-    sbert_model_name: str = Field("all-MiniLM-L6-v2")
+    skill_overlap_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    sbert_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    sbert_model_name: str = Field(default="all-MiniLM-L6-v2")
 
     @model_validator(mode="after")
-    def weights_must_sum_to_one(self) -> "ScoringConfigRequest":
+    def weights_must_sum_to_one(self) -> ScoringConfigRequest:
         total = self.skill_overlap_weight + self.sbert_weight
         if abs(total - 1.0) > 1e-9:
             raise ValueError(
@@ -46,7 +46,12 @@ class AnalysisRequest(BaseModel):
     resume_id: uuid.UUID
     job_description_id: uuid.UUID
     scoring_config: ScoringConfigRequest = Field(
-        default_factory=ScoringConfigRequest
+        default_factory=lambda: ScoringConfigRequest(
+            skill_overlap_weight=0.5,
+            sbert_weight=0.5,
+            threshold=0.5,
+            sbert_model_name="all-MiniLM-L6-v2",
+        )
     )
 
 
@@ -58,6 +63,10 @@ class ScoreBreakdown(BaseModel):
     semantic_similarity_score: float
     weights: dict[str, float]
     threshold: float
+    matched_skills: list[str] = Field(default_factory=list)
+    missing_skills: list[str] = Field(default_factory=list)
+    gap_to_threshold: float = 0.0
+    score_summary: str = ""
 
 
 class AnalysisResponse(BaseModel):

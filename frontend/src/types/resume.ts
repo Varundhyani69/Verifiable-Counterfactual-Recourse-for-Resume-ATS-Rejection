@@ -8,10 +8,20 @@ export interface ResumeDocumentResponse {
   created_at: string
 }
 
+export interface JobRequirementItem {
+  id: string
+  requirement_text: string
+  requirement_type: string
+  importance: 'required' | 'preferred' | string
+  extraction_type: string
+  normalized_skills: string[]
+  source_span: Record<string, number>
+}
+
 export interface JobDescriptionResponse {
   id: string
   raw_text: string
-  requirements: unknown[]
+  requirements: JobRequirementItem[]
   warning: string | null
   created_at: string
 }

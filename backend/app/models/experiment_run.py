@@ -2,10 +2,6 @@
 ExperimentRun ORM model and its junction table.
 
 ExperimentRun is append-only (Req 10.8, Property 24).
-AppendOnlyMixin raises ImmutableRecordError on any post-creation mutation.
-
-The experiment_run_edits junction table records ALL ProposedEdits generated
-during a session — including rejected ones — not just the accepted set (Req 10.4).
 """
 
 from __future__ import annotations
@@ -13,13 +9,12 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Boolean, Column, Float, ForeignKey, Integer, String, Table
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy import JSON, Boolean, Column, Float, ForeignKey, Integer, String, Table
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.database import Base
 from backend.app.models.enums import BaselineMethod
-from backend.app.models.mixins import AppendOnlyMixin, TimestampMixin, UUIDPrimaryKeyMixin
+from backend.app.models.mixins import GUID, AppendOnlyMixin, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from backend.app.models.proposed_edit import ProposedEdit
@@ -31,13 +26,13 @@ experiment_run_edits = Table(
     Base.metadata,
     Column(
         "experiment_run_id",
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("experiment_runs.id", ondelete="CASCADE"),
         primary_key=True,
     ),
     Column(
         "proposed_edit_id",
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("proposed_edits.id", ondelete="CASCADE"),
         primary_key=True,
     ),
@@ -47,31 +42,24 @@ experiment_run_edits = Table(
 class ExperimentRun(AppendOnlyMixin, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """
     Append-only log of a single recourse evaluation session.
-
-    model_configuration — JSONB capturing all model names, weights, and
-                          hyperparameters needed to reproduce the run (Req 10.2)
-    grounding_metrics   — JSONB with three rate values in [0.0, 1.0] (Req 10.5)
-    random_seed         — integer seed for any stochastic component; NULL if none (Req 10.3)
-
-    Once created, no field may be modified (AppendOnlyMixin enforces this).
     """
 
     __tablename__ = "experiment_runs"
 
     resume_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("resume_documents.id"),
         nullable=False,
         doc="FK → resume_documents(id) (Req 14.5)",
     )
     job_description_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("job_descriptions.id"),
         nullable=False,
         doc="FK → job_descriptions(id) (Req 14.5)",
     )
     model_configuration: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
+        JSON,
         nullable=False,
         doc=(
             "Keys: sbert_model, sbert_version, spacy_model, spacy_version, "
@@ -93,7 +81,7 @@ class ExperimentRun(AppendOnlyMixin, UUIDPrimaryKeyMixin, TimestampMixin, Base):
     decision_flipped: Mapped[bool] = mapped_column(Boolean, nullable=False)
     total_edit_cost: Mapped[float] = mapped_column(Float, nullable=False)
     grounding_metrics: Mapped[dict[str, float]] = mapped_column(
-        JSONB,
+        JSON,
         nullable=False,
         doc=(
             "Keys: evidence_grounding_rate, unsupported_claim_rate, "

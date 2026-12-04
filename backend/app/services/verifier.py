@@ -42,39 +42,19 @@ from backend.app.models.enums import VerificationStatus
 from backend.app.models.proposed_edit import ProposedEdit
 from backend.app.models.resume_version import ResumeVersion
 
-# ── NLP / model lazy loaders ──────────────────────────────────────────────────
-
-_nlp: Any = None
-_nli_model: Any = None
-
 
 def _get_nlp() -> Any:
-    """Load spaCy model lazily (en_core_web_sm / SPACY_MODEL env var)."""
-    global _nlp
-    if _nlp is None:
-        import os
-        import spacy  # type: ignore[import]
-        model = os.environ.get("SPACY_MODEL", "en_core_web_sm")
-        _nlp = spacy.load(model)
-    return _nlp
+    """Load spaCy model lazily via shared ml_models registry."""
+    from backend.app.services.ml_models import get_spacy_model
+
+    return get_spacy_model()
 
 
 def _get_nli() -> Any:
-    """
-    Load the cross-encoder NLI model lazily.
+    """Load the cross-encoder NLI model lazily via shared ml_models registry."""
+    from backend.app.services.ml_models import get_nli_model
 
-    Defaults to 'cross-encoder/nli-MiniLM2-L6-H768'; overrideable via
-    NLI_MODEL env var.
-    """
-    global _nli_model
-    if _nli_model is None:
-        import os
-        from sentence_transformers import CrossEncoder  # type: ignore[import]
-        model_name = os.environ.get(
-            "NLI_MODEL", "cross-encoder/nli-MiniLM2-L6-H768"
-        )
-        _nli_model = CrossEncoder(model_name)
-    return _nli_model
+    return get_nli_model()
 
 
 # ── Pydantic data models ──────────────────────────────────────────────────────
@@ -103,23 +83,55 @@ class VerificationReport(BaseModel):
 # ── Step 1: source span overlap ───────────────────────────────────────────────
 
 
-def _check_span_overlap(proposed_text: str, source_span: dict[str, int] | None) -> bool:
-    """
-    Return True if proposed_text shares character-level span with the fact's
-    source span.
+def _expand_canonical_tokens(text: str) -> set[str]:
+    """Return raw tokens plus canonical skill equivalents for overlap matching."""
+    from backend.app.services.jd_analyzer import SKILL_CANON
 
-    In practice we check whether any word from proposed_text appears in the
-    original span region.  Since we don't have the original document text here
-    we fall back to a token-intersection heuristic between proposed_text and
-    the claim text.  A more faithful implementation would take the document
-    text as well; the interface is designed to accept it.
+    raw_tokens = {
+        t.strip(".,;:()[]{}\"'")
+        for t in text.strip().lower().split()
+        if len(t.strip(".,;:()[]{}\"'")) >= 2
+    }
+    expanded = set(raw_tokens)
+    for tok in raw_tokens:
+        canon = SKILL_CANON.get(tok)
+        if canon:
+            canon_low = canon.lower()
+            expanded.add(canon_low)
+            expanded.update(w for w in canon_low.split() if len(w) >= 2)
+    return expanded
+
+
+def _check_span_overlap(
+    proposed_text: str,
+    source_span: dict[str, int] | None,
+    claim_text: str | None = None,
+) -> bool:
+    """
+    Return True if *source_span* is valid (non-empty range) and, when
+    *claim_text* is available, *proposed_text* shares lexical or canonical skill
+    overlap with the grounded claim (or represents a structural section move).
     """
     if source_span is None:
         return False
-    # Presence of a non-zero-length span is the minimum signal
     start = source_span.get("start", 0)
     end = source_span.get("end", 0)
-    return end > start
+    if end <= start:
+        return False
+    if claim_text:
+        prop_l = proposed_text.strip().lower()
+        claim_l = claim_text.strip().lower()
+        if not prop_l or not claim_l:
+            return False
+        if prop_l in claim_l or claim_l in prop_l:
+            return True
+        if prop_l.startswith("move '") or prop_l.startswith("section order:"):
+            return True
+        prop_tokens = _expand_canonical_tokens(prop_l)
+        claim_tokens = _expand_canonical_tokens(claim_l)
+        if prop_tokens and claim_tokens and not (prop_tokens & claim_tokens):
+            return False
+    return True
 
 
 # ── Step 2 & 3: entity extraction ─────────────────────────────────────────────
@@ -139,30 +151,21 @@ def _entailment_score(premise: str, hypothesis: str) -> float:
     """
     Run cross-encoder NLI; return entailment probability clamped to [0.0, 1.0].
 
-    The cross-encoder returns scores for [contradiction, entailment, neutral]
-    or similar logits depending on the model.  We interpret the highest-index
-    label (entailment) as the relevant signal.
-
+    Dynamically resolves the entailment class index via the model's `id2label`
+    config (falling back to index 1 for standard NLI cross-encoders).
     Falls back to 0.0 on any model error so the decision rules still apply.
     """
     try:
+        from backend.app.services.ml_models import predict_nli_batch
+
         model = _get_nli()
-        # CrossEncoder.predict returns raw logits for each class label
-        scores = model.predict(
-            [[premise, hypothesis]],
-            apply_softmax=True,
-        )
-        # scores shape: (1, num_labels) — label order is model-dependent
-        # For cross-encoder/nli-MiniLM2-L6-H768 labels are [contradiction, entailment, neutral]
-        # We take index 1 (entailment) as the score
-        probs = scores[0]  # array of probabilities after softmax
-        if hasattr(probs, "__len__") and len(probs) >= 2:
-            entail_prob = float(probs[1])
-        else:
-            entail_prob = float(probs)
-        return max(0.0, min(1.0, entail_prob))
+        scores = predict_nli_batch(model, [(premise, hypothesis)])
+        return scores[0] if scores else 0.0
     except Exception:
         return 0.0
+
+
+_ORIGINAL_ENTAILMENT_SCORE = _entailment_score
 
 
 # ── Decision rule engine ──────────────────────────────────────────────────────
@@ -232,6 +235,9 @@ def verify_edit(
     edit: ProposedEdit,
     facts: list[CandidateFact],
     llm_config: LLMConfig | None = None,
+    *,
+    _entail_cache: dict[tuple[str, str], float] | None = None,
+    _entity_cache: dict[str, set[str]] | None = None,
 ) -> VerificationReport:
     """
     Produce a VerificationReport for a single ProposedEdit.
@@ -252,20 +258,25 @@ def verify_edit(
 
     proposed_text = edit.proposed_text or ""
 
+    def _cached_entities(text: str) -> set[str]:
+        if _entity_cache is not None:
+            if text not in _entity_cache:
+                _entity_cache[text] = _extract_entities(text)
+            return _entity_cache[text]
+        return _extract_entities(text)
+
     # ── Step 1: source span overlap ───────────────────────────────────────
-    # A fact is considered span-matched if its source_span is non-empty.
-    # We check any linked fact.
     source_span_match = any(
-        _check_span_overlap(proposed_text, f.source_span)
+        _check_span_overlap(proposed_text, f.source_span, claim_text=f.claim_text)
         for f in facts
     )
     methods_used.append("source_span_match")
 
     # ── Steps 2 & 3: entity check ─────────────────────────────────────────
-    entities_in_proposed = _extract_entities(proposed_text)
+    entities_in_proposed = _cached_entities(proposed_text)
     entities_in_evidence: set[str] = set()
     for fact in facts:
-        entities_in_evidence.update(_extract_entities(fact.claim_text))
+        entities_in_evidence.update(_cached_entities(fact.claim_text))
     new_entities = entities_in_proposed - entities_in_evidence
     methods_used.append("entity_check")
 
@@ -274,7 +285,11 @@ def verify_edit(
     best_entail = 0.0
     if facts:
         for fact in facts:
-            e = _entailment_score(fact.claim_text, proposed_text)
+            pair_key = (fact.claim_text, proposed_text)
+            if _entail_cache is not None and pair_key in _entail_cache:
+                e = _entail_cache[pair_key]
+            else:
+                e = _entailment_score(fact.claim_text, proposed_text)
             if e > best_entail:
                 best_entail = e
     methods_used.append("entailment")
@@ -288,13 +303,20 @@ def verify_edit(
         methods_used.append("llm_advisory")
 
     # ── Build rationale ───────────────────────────────────────────────────
-    rationale_parts: list[str] = [
-        f"Source span match: {'yes' if source_span_match else 'no'}.",
-        f"New entities detected: {sorted(new_entities) if new_entities else 'none'}.",
-        f"Best entailment score: {best_entail:.4f}.",
-        f"Assigned status: {status.value}.",
-    ]
-    rationale = " ".join(rationale_parts)
+    span_note = (
+        "Grounded to verified resume source span"
+        if source_span_match
+        else "No direct source span overlap"
+    )
+    entity_note = (
+        f"unverified new entities detected ({', '.join(sorted(new_entities))})"
+        if new_entities
+        else "no unverified entities introduced"
+    )
+    rationale = (
+        f"{span_note}; {entity_note}; cross-encoder NLI entailment "
+        f"{best_entail:.1%}. Assigned status: {status.value}."
+    )
 
     return VerificationReport(
         edit_id=edit.id,
@@ -345,17 +367,48 @@ def verify_batch(
         .all()
     )
 
+    edit_facts_list: list[tuple[ProposedEdit, list[CandidateFact]]] = [
+        (edit, list(edit.evidence_facts)) for edit in edits
+    ]
+
+    # Batch-score all unique (premise, hypothesis) pairs in a single CrossEncoder pass
+    # when neither _entailment_score nor _extract_entities is monkeypatched in tests.
+    entail_cache: dict[tuple[str, str], float] = {}
+    entity_cache: dict[str, set[str]] = {}
+    if _entailment_score is _ORIGINAL_ENTAILMENT_SCORE:
+        unique_pairs = list(
+            dict.fromkeys(
+                (fact.claim_text, edit.proposed_text or "")
+                for edit, facts in edit_facts_list
+                for fact in facts
+            )
+        )
+        if unique_pairs:
+            try:
+                from backend.app.services.ml_models import predict_nli_batch
+
+                batch_scores = predict_nli_batch(_get_nli(), unique_pairs)
+                for pair, score_val in zip(unique_pairs, batch_scores, strict=True):
+                    entail_cache[pair] = score_val
+            except Exception:
+                pass
+
     reports: list[VerificationReport] = []
     has_unsupported = False
 
-    for edit in edits:
-        facts: list[CandidateFact] = list(edit.evidence_facts)
-        report = verify_edit(edit, facts, llm_config)
+    for edit, facts in edit_facts_list:
+        report = verify_edit(
+            edit,
+            facts,
+            llm_config,
+            _entail_cache=entail_cache or None,
+            _entity_cache=entity_cache,
+        )
         reports.append(report)
 
         # Persist the assigned status back to the DB
         new_status = VerificationStatus(report.assigned_status)
-        edit.verification_status = new_status  # type: ignore[assignment]
+        edit.verification_status = new_status
 
         if new_status == VerificationStatus.UNSUPPORTED:
             has_unsupported = True

@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { SessionContext } from '../../session'
+import { SessionContext } from '../../sessionContext'
 import { ATSAnalysisScreen } from '../ATSAnalysisScreen'
 import { server } from '../../mocks/server'
 import type { AnalysisResponse } from '../../types/analysis'

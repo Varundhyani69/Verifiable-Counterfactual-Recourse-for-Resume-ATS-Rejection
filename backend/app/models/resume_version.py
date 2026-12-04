@@ -1,12 +1,8 @@
 """
 ResumeVersion ORM model.
 
-A snapshot of a resume at a specific point in the recourse workflow,
-with its associated ATS score and pass/fail decision.
-
+A snapshot of a resume at a specific point in the recourse workflow.
 version_number=1 is always the baseline (unmodified) scoring result.
-Each accepted recourse produces version_number = prior_max + 1.
-UNIQUE(original_resume_id, version_number) is enforced at the DB level.
 """
 
 from __future__ import annotations
@@ -15,12 +11,11 @@ import uuid
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Float, ForeignKey, Integer, String, Text, UniqueConstraint
-from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.database import Base
 from backend.app.models.enums import ATSDecision
-from backend.app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
+from backend.app.models.mixins import GUID, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
     from backend.app.models.proposed_edit import ProposedEdit
@@ -45,7 +40,7 @@ class ResumeVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     original_resume_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
+        GUID(),
         ForeignKey("resume_documents.id", ondelete="CASCADE"),
         nullable=False,
         index=True,

@@ -14,34 +14,35 @@ Requirements: 8.1–8.6
 from __future__ import annotations
 
 import uuid
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from backend.app.models.candidate_fact import CandidateFact
 from backend.app.models.enums import VerificationStatus
+from backend.app.models.job_requirement import JobRequirement
+from backend.app.models.proposed_edit import ProposedEdit
 from backend.app.services.explanation_service import (
-    AggregateMetrics,
-    ExplanationCard,
     build_aggregate,
     build_card,
 )
 
-
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
-def _make_fact(claim_text: str = "Built Python REST APIs") -> MagicMock:
+def _make_fact(claim_text: str = "Built Python REST APIs") -> CandidateFact:
     fact = MagicMock()
     fact.id = uuid.uuid4()
     fact.claim_text = claim_text
-    return fact
+    return cast(CandidateFact, fact)
 
 
-def _make_requirement(req_text: str = "5+ years Python experience") -> MagicMock:
+def _make_requirement(req_text: str = "5+ years Python experience") -> JobRequirement:
     req = MagicMock()
     req.id = uuid.uuid4()
     req.requirement_text = req_text
-    return req
+    return cast(JobRequirement, req)
 
 
 def _make_edit(
@@ -49,7 +50,7 @@ def _make_edit(
     edit_type: str = "rephrase",
     score_contribution: float = 0.05,
     edit_cost: float = 0.12,
-) -> MagicMock:
+) -> ProposedEdit:
     edit = MagicMock()
     edit.id = uuid.uuid4()
     edit.original_text = "Worked on Python APIs"
@@ -60,7 +61,7 @@ def _make_edit(
     edit.verification_status.value = status.value
     edit.score_contribution = score_contribution
     edit.edit_cost = edit_cost
-    return edit
+    return cast(ProposedEdit, edit)
 
 
 # ── ExplanationCard field completeness ───────────────────────────────────────
@@ -215,7 +216,7 @@ def test_confirm_edit_transitions_to_supported() -> None:
     mock_db = MagicMock()
     mock_db.get.return_value = mock_edit
 
-    result = confirm_edit(db=mock_db, edit_id=edit_id)
+    confirm_edit(db=mock_db, edit_id=edit_id)
 
     # Status should have been set to SUPPORTED
     assert mock_edit.verification_status == VerificationStatus.SUPPORTED
@@ -234,7 +235,7 @@ def test_reject_edit_transitions_to_unsupported() -> None:
     mock_db = MagicMock()
     mock_db.get.return_value = mock_edit
 
-    result = reject_edit(db=mock_db, edit_id=edit_id)
+    reject_edit(db=mock_db, edit_id=edit_id)
 
     assert mock_edit.verification_status == VerificationStatus.UNSUPPORTED
     mock_db.flush.assert_called_once()
@@ -315,3 +316,23 @@ def test_reject_missing_edit_raises_resource_not_found() -> None:
 
     with pytest.raises(ResourceNotFoundError):
         reject_edit(db=mock_db, edit_id=uuid.uuid4())
+
+
+def test_build_card_includes_specific_edit_and_requirement_context() -> None:
+    """Dynamic explanations mention concrete tokens and requirements instead of boilerplate."""
+    fact = _make_fact("Built backend services using py and postgres")
+    req = _make_requirement("Production Python experience")
+    req.normalized_skills = ["Python"]
+    edit = _make_edit(
+        status=VerificationStatus.SUPPORTED,
+        edit_type="normalize_terminology",
+        score_contribution=0.06,
+    )
+    edit.original_text = "py"
+    edit.proposed_text = "Python"
+
+    card = build_card(edit, [fact], [req])
+    assert "py" in card.prose_description
+    assert "Python" in card.prose_description
+    assert "Python" in card.ats_improvement_reason
+    assert "+6.0 pts" in card.ats_improvement_reason

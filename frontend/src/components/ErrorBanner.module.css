@@ -1,19 +1,30 @@
 .banner {
-  background: #fef2f2;
-  border: 1px solid #fca5a5;
-  border-radius: 6px;
-  color: #991b1b;
-  padding: 0.75rem 1rem;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 1rem;
-  margin: 0.5rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-border);
+  color: #991b1b;
+  font-size: 0.9rem;
+  font-weight: 500;
+  margin: 0.75rem 0;
 }
+
 .banner button {
-  background: #dc2626;
-  color: white;
-  border: none;
-  padding: 0.25rem 0.75rem;
-  border-radius: 4px;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid #fca5a5;
+  background: white;
+  color: #991b1b;
+  font-weight: 600;
+  font-size: 0.82rem;
   cursor: pointer;
+  flex-shrink: 0;
+}
+
+.banner button:hover {
+  background: #fee2e2;
 }

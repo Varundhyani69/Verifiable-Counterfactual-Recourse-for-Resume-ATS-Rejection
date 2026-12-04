@@ -149,6 +149,114 @@ _EDIT_TYPE_ATS_REASON: dict[str, str] = {
 }
 
 
+def _clip(text: str, limit: int = 72) -> str:
+    compact = " ".join((text or "").split())
+    if len(compact) <= limit:
+        return compact
+    return compact[: limit - 1].rstrip() + "…"
+
+
+def _format_dynamic_explanation(
+    *,
+    edit_type_str: str,
+    orig: str,
+    prop: str,
+    facts: list[CandidateFact],
+    requirements: list[JobRequirement],
+    score_contribution: float,
+) -> tuple[str, str]:
+    """Generate context-rich prose_description and ats_improvement_reason."""
+    req_skills = list(
+        dict.fromkeys(
+            skill
+            for req in requirements
+            for skill in (getattr(req, "normalized_skills", None) or [])
+        )
+    )
+    target_label = (
+        ", ".join(req_skills[:3])
+        if req_skills
+        else (_clip(requirements[0].requirement_text, 64) if requirements else "")
+    )
+    req_clause = f" for requirement ({target_label})" if target_label else ""
+    evidence_snippet = _clip(facts[0].claim_text, 56) if facts else ""
+    delta_pts = round(score_contribution * 100, 1)
+    impact_clause = (
+        f"(+{delta_pts:.1f} pts estimated contribution)"
+        if delta_pts > 0
+        else "(supports overall ATS ranking)"
+    )
+
+    if edit_type_str == "normalize_terminology" and orig and prop:
+        prose = (
+            f"Standardize skill alias '{_clip(orig, 32)}' "
+            f"to canonical '{_clip(prop, 36)}'{req_clause}."
+        )
+        reason = (
+            f"Expanding '{_clip(orig, 24)}' to '{_clip(prop, 28)}' "
+            f"closes an exact-match JD keyword gap {impact_clause}"
+            + (
+                f" using verified evidence ('{evidence_snippet}')."
+                if evidence_snippet
+                else "."
+            )
+        )
+        return prose, reason
+
+    if edit_type_str == "reorganize_sections" and prop:
+        prose = f"Elevate section prominence: {_clip(prop, 80)}."
+        reason = (
+            f"Surfacing high-relevance qualifications earlier improves top-section alignment"
+            f"{req_clause} {impact_clause}."
+        )
+        return prose, reason
+
+    if edit_type_str == "rephrase" and orig and prop:
+        prose = (
+            f"Clarify experience phrasing from \"{_clip(orig, 48)}\" "
+            f"to \"{_clip(prop, 64)}\"{req_clause}."
+        )
+        ev_note = f" ({evidence_snippet})" if evidence_snippet else ""
+        reason = (
+            f"Makes verified evidence{ev_note} explicit to both keyword overlap "
+            f"and SBERT semantic matching {impact_clause}."
+        )
+        return prose, reason
+
+    if edit_type_str == "surface_qualification" and orig:
+        prose = (
+            f"Highlight existing qualification '{_clip(orig, 56)}' "
+            f"more prominently{req_clause}."
+        )
+        reason = (
+            f"Promotes a verified credential/skill appearing late in the resume {impact_clause}."
+        )
+        return prose, reason
+
+    if edit_type_str == "reorder":
+        prose = f"Reorder bullet points to lead with strongest relevant achievement{req_clause}."
+        reason = (
+            f"Places the closest requirement-matched accomplishment first for early scan salience "
+            f"{impact_clause}."
+        )
+        return prose, reason
+
+    if edit_type_str == "remove_redundancy" and orig:
+        prose = f"Tighten redundant phrasing around \"{_clip(orig, 64)}\"."
+        reason = f"Reduces repetition while keeping all verified claims intact {impact_clause}."
+        return prose, reason
+
+    prose = _EDIT_TYPE_DESCRIPTIONS.get(
+        edit_type_str,
+        f"Apply a '{edit_type_str}' edit to improve ATS alignment.",
+    )
+    reason = _EDIT_TYPE_ATS_REASON.get(
+        edit_type_str,
+        "This change is expected to improve keyword overlap or semantic similarity.",
+    )
+    return prose, reason
+
+
 def build_card(
     edit: ProposedEdit,
     facts: list[CandidateFact],
@@ -173,13 +281,13 @@ def build_card(
         else str(edit.edit_type)
     )
 
-    prose = _EDIT_TYPE_DESCRIPTIONS.get(
-        edit_type_str,
-        f"Apply a '{edit_type_str}' edit to improve ATS alignment.",
-    )
-    ats_reason = _EDIT_TYPE_ATS_REASON.get(
-        edit_type_str,
-        "This change is expected to improve keyword overlap or semantic similarity.",
+    prose, ats_reason = _format_dynamic_explanation(
+        edit_type_str=edit_type_str,
+        orig=edit.original_text or "",
+        prop=edit.proposed_text or "",
+        facts=facts,
+        requirements=requirements,
+        score_contribution=float(edit.score_contribution or 0.0),
     )
 
     status_str = (
@@ -314,7 +422,7 @@ def confirm_edit(*, db: Session, edit_id: uuid.UUID) -> ProposedEdit:
             f"current status is '{current}'."
         )
 
-    edit.verification_status = VerificationStatus.SUPPORTED  # type: ignore[assignment]
+    edit.verification_status = VerificationStatus.SUPPORTED
     db.flush()
     return edit
 
@@ -349,7 +457,7 @@ def reject_edit(*, db: Session, edit_id: uuid.UUID) -> ProposedEdit:
             f"current status is '{current}'."
         )
 
-    edit.verification_status = VerificationStatus.UNSUPPORTED  # type: ignore[assignment]
+    edit.verification_status = VerificationStatus.UNSUPPORTED
     db.flush()
     # NOTE: Intentionally NO regeneration signal here (Req 8.6)
     return edit
