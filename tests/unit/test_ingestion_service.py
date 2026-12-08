@@ -114,10 +114,11 @@ class TestPDFIngestion:
         candidate_id = uuid.uuid4()
 
         # Mock _extract_pdf to return empty text (simulating image-only PDF)
+        empty_spans: list[dict[str, Any]] = []
         with patch.object(
             ingestion_service, "_extract_pdf"
         ) as mock_extract:
-            mock_extract.return_value = ("   ", [])
+            mock_extract.return_value = ("   ", empty_spans)
             # The service will see stripped text is empty → EmptyExtractionError
             with pytest.raises(EmptyExtractionError):
                 ingestion_service.ingest_file(
@@ -198,7 +199,8 @@ class TestIngestionErrors:
         """File that produces no usable text raises EmptyExtractionError (422)."""
         db = _make_db_mock()
 
-        with patch.object(ingestion_service, "_extract_pdf", return_value=("", [])):
+        empty_spans: list[dict[str, Any]] = []
+        with patch.object(ingestion_service, "_extract_pdf", return_value=("", empty_spans)):
             with pytest.raises(EmptyExtractionError) as exc_info:
                 ingestion_service.ingest_file(
                     db=db,

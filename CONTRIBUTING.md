@@ -1,46 +1,48 @@
 # Contributing Guide
 
-> **Only Varun merges into `integration` and `main`.**
-> Every other team member opens PRs targeting `integration`.
+> Pull requests target `integration` (or `main` when approved). Keep changes scoped to your module slice, verified with tests and type checks before opening a PR.
 
 ---
 
-## Branch Naming Convention
+## Branch Naming & Area Ownership
 
-Create your branch from `integration` using the pattern `<your-name>/<task-slug>`:
+Create branches using `<your-name>/<task-slug>` aligned with our equal project ownership:
 
-| Team member | Example branches |
-|---|---|
-| **Varun** | `varun/db-schema` · `varun/recourse-engine` · `varun/optimizer` |
-| **Vaishnavi** | `vaishnavi/ats-scorer` · `vaishnavi/verifier` · `vaishnavi/explanation-service` |
-| **Vipul** | `vipul/ingestion-service` · `vipul/evidence-extractor` · `vipul/experiment-logger` |
-| **Dhruv** | `dhruv/jd-analyzer` · `dhruv/evidence-bank` |
-| **Yash** | `yash/frontend-setup` · `yash/frontend-screens-1` · `yash/api-integration-tests` |
-| **Shahin** | `shahin/export-service` · `shahin/research-dashboard` · `shahin/e2e-tests` |
+| Member | Role | Example Branches |
+|---|---|---|
+| **Varun** | **Platform & Recourse Engine** | `varun/db-schema` · `varun/ml-models` · `varun/recourse-engine` |
+| **Vaishnavi** | **ATS Scoring & Verification** | `vaishnavi/ats-scorer` · `vaishnavi/verifier` · `vaishnavi/analysis-ui` |
+| **Vipul** | **Ingestion, Extraction & Input UI** | `vipul/ingestion-service` · `vipul/evidence-extractor` · `vipul/input-ui` |
+| **Dhruv** | **JD Analysis & Evidence Review** | `dhruv/jd-analyzer` · `dhruv/evidence-bank` · `dhruv/evidence-ui` |
+| **Yash** | **Optimizer, Explanations & App Shell** | `yash/optimizer` · `yash/explanations` · `yash/recommendations-ui` |
+| **Shahin** | **Export, Baselines & Research Suite** | `shahin/export-service` · `shahin/baselines-cli` · `shahin/dashboard-e2e` |
 
 ---
 
-## Starting a Task
+## Development Workflow
 
 ```bash
-# 1. Make sure your local integration branch is up to date
+# 1. Sync with latest integration branch
 git checkout integration
 git pull origin integration
 
-# 2. Create your feature branch
+# 2. Create a feature branch
 git checkout -b <your-name>/<task-slug>
 
-# 3. Build and test locally
-# backend
+# 3. Run backend checks & tests
 pytest tests/ -q
-# frontend (inside /frontend)
-npm run test
+ruff check backend/ tests/ research_cli.py alembic/
+mypy backend/ tests/ research_cli.py alembic/env.py alembic/versions/0001_initial_schema.py
 
-# 4. Rebase before opening a PR
+# 4. Run frontend checks & tests (inside /frontend)
+npx vitest run
+npm run lint
+npx tsc -b --noEmit
+npm run build
+
+# 5. Rebase cleanly and push
 git fetch origin
 git rebase origin/integration
-
-# 5. Push
 git push -u origin <your-name>/<task-slug>
 ```
 
@@ -48,124 +50,78 @@ git push -u origin <your-name>/<task-slug>
 
 ## Pull Request Template
 
-When you open a PR targeting `integration`, your description **must** include all four sections:
+Include all four sections in every PR description:
 
-```
+```markdown
 ## Summary
 <!-- What changed and why -->
 
-## Task ID
-<!-- Link to the task in .kiro/specs/verifiable-counterfactual-recourse/tasks.md -->
-<!-- e.g. Task 5 — Resume ingestion service -->
+## Scope / Module
+<!-- Which service, router, schema, UI screen, or test suite this touches -->
 
-## Tests run
-<!-- Paste the test output or a summary -->
-<!-- e.g. pytest tests/unit/test_ingestion_service.py — 12 passed, 0 failed -->
+## Verification Run
+<!-- Paste actual command outputs: pytest, ruff, mypy, vitest, eslint, tsc, build -->
 
-## Downstream dependencies
-<!-- List any other modules/PRs that depend on this being merged first -->
-<!-- e.g. Evidence extractor (Task 6) depends on this -->
+## Downstream Notes
+<!-- Note any API, schema, or UI contract changes affecting teammates -->
 ```
 
 ---
 
-## Merge Rules
+## Merge Rules & Definition of Done
 
-1. All PRs target `integration` — **never open a PR directly to `main`**.
-2. At least **one teammate** (other than the author) must approve the PR.
-3. **Varun performs the final review and merge** into `integration`.
-4. Only Varun merges `integration` → `main` at the end of the project.
-
-No one other than Varun should click the merge button on `integration` or `main`.
-
----
-
-## Definition of Done
-
-A task is done when **all five** of the following are true:
-
-- [ ] All acceptance criteria for the task are implemented and verified
-- [ ] All unit tests for the task pass locally (`pytest` / `vitest`)
-- [ ] Branch is rebased on latest `integration` with no conflicts
-- [ ] PR description is complete (all four sections above are filled in)
-- [ ] CI checks pass on the PR (ruff + mypy + pytest / eslint + tsc + vitest)
+1. Rebase onto the target branch cleanly with zero unresolved conflicts.
+2. Keep at least one teammate review approval before merging into `integration` or `main`.
+3. A task is complete only when all items pass:
+   - [ ] Implementation matches service, schema, and UI contracts
+   - [ ] Unit, integration, and/or UI tests added and passing (`pytest` / `npx vitest run`)
+   - [ ] Backend lint and strict typing pass (`ruff check` + `mypy`)
+   - [ ] Frontend lint, typecheck, and Vite production build pass (`npm run lint` + `tsc -b --noEmit` + `npm run build`)
+   - [ ] No `.env`, credentials, or temporary cache artifacts are committed
 
 ---
 
-## Integration Milestones
+## Module Architecture & Build Order
 
-Milestones are gates — Varun reviews and merges each milestone before the next begins.
+Each team member owns an end-to-end vertical slice across backend, API, UI, and tests:
 
-```
-Milestone 1  (Varun)
-  └─ DB schema + ORM + storage backend + project skeleton
-       │
-       ├── Milestone 2  (Vipul, Dhruv, Vaishnavi — parallel)
-       │     ├─ Vipul:      Resume ingestion + Evidence extractor
-       │     ├─ Dhruv:      JD analyzer + Evidence bank
-       │     └─ Vaishnavi:  ATS scorer
-       │
-       └── Milestone 3  (Varun + Vaishnavi — parallel)
-             ├─ Varun:      Recourse engine + Optimizer
-             └─ Vaishnavi:  Verifier + Explanation service
-                   │
-                   └── Milestone 4  (Yash + Shahin — parallel)
-                         ├─ Yash:    Frontend setup + 4 screens + API tests
-                         └─ Shahin:  Export service + Comparison screen + Dashboard + E2E
-                               │
-                               └── Milestone 5  (Vipul + Varun — parallel)
-                                     ├─ Vipul:  Experiment logger
-                                     └─ Varun:  Research CLI + Final integration
-```
-
-### Module dependency order (for reference)
-
-1. Database schema and shared models
-2. Resume ingestion + evidence extraction
-3. JD analysis + ATS scoring
-4. Recourse generation + optimization
-5. Evidence verification + recourse explanation
-6. Resume export + experiment logging
-7. Frontend screens + research evaluation dashboard
+1. **Foundation & Recourse (`Varun`)**: FastAPI app, SQLAlchemy models/migrations, `ml_models.py`, and `recourse_engine.py`
+2. **Ingestion & Input (`Vipul`)**: PDF/DOCX/manual ingestion, OCR fallback, NER evidence extraction, experiment logging, and Input UI + dynamic sample generator
+3. **JD & Evidence Review (`Dhruv`)**: Requirement analyzer, Evidence Bank API, verification guidance hints, and Evidence Review UI
+4. **Scoring & Verification (`Vaishnavi`)**: Weighted Skill Overlap + SBERT ATS scorer, 4-step NLI verifier, `/api/analysis`, and ATS Analysis UI
+5. **Optimization & Explanations (`Yash`)**: Bounded subset optimizer, dynamic explanation cards, app routing/shell/API layer, and Recommendations UI
+6. **Export, Baselines & Evaluation (`Shahin`)**: `.txt`/PDF export renderer, baseline simulation (`original_resume` / `generic_llm`), Comparison & Research Dashboard UIs, `research_cli.py`, and E2E tests
 
 ---
 
-## Environment Setup
+## Local Environment Setup
 
 ```bash
-# Clone and install backend deps
+# Clone and install backend + dev tools
 git clone <repo-url>
-cd "Verifiable Counterfactual Recourse for Resume–ATS Rejection"
+cd Verifiable-Counterfactual-Recourse-for-Resume-ATS-Rejection
 pip install -e ".[dev]"
 
-# Copy env vars and fill in values
+# Configure environment
 cp .env.example .env
 
-# Download NLP models
+# Download spaCy model & apply migrations
 python -m spacy download en_core_web_sm
-# (SBERT model downloads automatically on first use)
-
-# Run database migrations
 alembic upgrade head
 
-# Install frontend deps
+# Start FastAPI backend
+uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# In a second terminal, install & start Vite frontend
 cd frontend
 npm install
-cd ..
-
-# Run the backend
-uvicorn backend.app.main:app --reload
-
-# Run all tests
-pytest tests/ -q           # backend
-cd frontend && npm test    # frontend
+npm run dev -- --port 5173
 ```
 
 ---
 
 ## Secrets Policy
 
-- **Never commit `.env` or any file containing real credentials.**
-- `.env.example` contains only placeholder values — this is safe to commit.
-- All secret values are loaded from environment variables at runtime.
-- If you accidentally commit a secret, notify Varun immediately to rotate it.
+- **Never commit `.env`, API keys, database passwords, or generated SQLite databases containing private data.**
+- Use `.env.example` for template keys only.
+- If a secret is accidentally committed, rotate it immediately and clean it from commit history before pushing.

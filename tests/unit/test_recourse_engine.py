@@ -56,7 +56,8 @@ def _make_fact(
     fact.source_span = source_span or {"start": 0, "end": len(claim_text)}
     fact.candidate_id = candidate_id or _make_uuid()
     fact.source_document_id = source_document_id or _make_uuid()
-    fact.metadata_ = {}
+    empty_meta: dict[str, Any] = {}
+    fact.metadata_ = empty_meta
     return fact
 
 
@@ -167,7 +168,8 @@ class TestInfeasiblePaths:
         """Returns infeasible/no_evidence when candidate has no CandidateFacts."""
         candidate_id = _make_uuid()
         rv = _make_resume_version(candidate_id=candidate_id)
-        db = _make_db(resume_version=rv, facts=[])
+        no_facts: list[Any] = []
+        db = _make_db(resume_version=rv, facts=no_facts)
 
         edits, status, reason, detail = recourse_engine.generate(
             db=db,
@@ -208,7 +210,8 @@ class TestInfeasiblePaths:
         """Returns infeasible/no_requirement_match when no JD requirements exist."""
         candidate_id = _make_uuid()
         rv = _make_resume_version(candidate_id=candidate_id)
-        db = _make_db(resume_version=rv, requirements=[])
+        no_reqs: list[Any] = []
+        db = _make_db(resume_version=rv, requirements=no_reqs)
 
         edits, status, reason, detail = recourse_engine.generate(
             db=db,
@@ -425,8 +428,9 @@ class TestFabricationGuard:
 
     def test_empty_proposed_passes_guard(self) -> None:
         """remove_redundancy with empty proposed text always passes (no entities)."""
-        with patch.object(recourse_engine, "_extract_entities", return_value=set()):
-            assert recourse_engine._passes_fabrication_guard("", set()) is True
+        empty_ents: set[str] = set()
+        with patch.object(recourse_engine, "_extract_entities", return_value=empty_ents):
+            assert recourse_engine._passes_fabrication_guard("", empty_ents) is True
 
 
 # ── SBERT similarity floor ────────────────────────────────────────────────────
@@ -576,7 +580,8 @@ class TestUnsupportedFactExclusion:
             patch.object(recourse_engine, "_passes_fabrication_guard", return_value=True),
         ):
             mock_nlp_obj = MagicMock()
-            mock_nlp_obj.return_value.ents = []
+            empty_ents: list[Any] = []
+            mock_nlp_obj.return_value.ents = empty_ents
             mock_nlp.return_value = mock_nlp_obj
 
             edits, status, reason, detail = recourse_engine.generate(

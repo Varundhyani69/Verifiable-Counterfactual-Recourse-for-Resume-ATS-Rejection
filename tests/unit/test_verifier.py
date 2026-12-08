@@ -49,9 +49,19 @@ def _make_edit(
     edit.id = uuid.uuid4()
     edit.proposed_text = proposed_text
     edit.original_text = original_text
-    edit.evidence_facts = evidence_facts or []
+    facts_list: list[Any] = list(evidence_facts) if evidence_facts is not None else []
+    edit.evidence_facts = facts_list
     edit.verification_status = VerificationStatus.NEEDS_CONFIRMATION
     return edit
+
+
+def _make_nlp_mock(ents: list[Any] | None = None) -> MagicMock:
+    nlp_mock = MagicMock()
+    doc_mock = MagicMock()
+    doc_entities: list[Any] = list(ents) if ents is not None else []
+    doc_mock.ents = doc_entities
+    nlp_mock.return_value = doc_mock
+    return nlp_mock
 
 
 # ── Decision rule unit tests ──────────────────────────────────────────────────
@@ -136,11 +146,7 @@ def test_verify_edit_returns_report_with_non_empty_rationale(
     mock_nlp: MagicMock, mock_nli: MagicMock
 ) -> None:
     # spaCy: no entities
-    nlp_mock = MagicMock()
-    doc_mock = MagicMock()
-    doc_mock.ents = []
-    nlp_mock.return_value = doc_mock
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     # NLI: entailment = 0.7
     nli_mock = MagicMock()
@@ -161,11 +167,7 @@ def test_verify_edit_returns_report_with_non_empty_rationale(
 def test_verify_edit_methods_used_populated(
     mock_nlp: MagicMock, mock_nli: MagicMock
 ) -> None:
-    nlp_mock = MagicMock()
-    doc_mock = MagicMock()
-    doc_mock.ents = []
-    nlp_mock.return_value = doc_mock
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     nli_mock = MagicMock()
     import numpy as np
@@ -186,11 +188,7 @@ def test_verify_edit_methods_used_populated(
 def test_verify_edit_entailment_clamped_to_range(
     mock_nlp: MagicMock, mock_nli: MagicMock
 ) -> None:
-    nlp_mock = MagicMock()
-    doc_mock = MagicMock()
-    doc_mock.ents = []
-    nlp_mock.return_value = doc_mock
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     nli_mock = MagicMock()
     import numpy as np
@@ -210,11 +208,7 @@ def test_verify_edit_entailment_clamped_to_range(
 def test_verify_edit_evidence_fact_ids_match(
     mock_nlp: MagicMock, mock_nli: MagicMock
 ) -> None:
-    nlp_mock = MagicMock()
-    doc_mock = MagicMock()
-    doc_mock.ents = []
-    nlp_mock.return_value = doc_mock
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     nli_mock = MagicMock()
     import numpy as np
@@ -238,11 +232,7 @@ def test_verify_edit_evidence_fact_ids_match(
 def test_llm_advisory_included_in_methods_when_enabled(
     mock_nlp: MagicMock, mock_nli: MagicMock
 ) -> None:
-    nlp_mock = MagicMock()
-    doc_mock = MagicMock()
-    doc_mock.ents = []
-    nlp_mock.return_value = doc_mock
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     nli_mock = MagicMock()
     import numpy as np
@@ -277,10 +267,8 @@ def test_llm_advisory_cannot_produce_supported(
     # Subsequent calls (fact texts): no entities
     def nlp_side_effect(text: str) -> MagicMock:
         doc = MagicMock()
-        if "UnknownCorp" in text:
-            doc.ents = [proposed_ent]
-        else:
-            doc.ents = []
+        empty_ents: list[Any] = []
+        doc.ents = [proposed_ent] if "UnknownCorp" in text else empty_ents
         return doc
 
     nlp_mock.side_effect = nlp_side_effect
@@ -316,19 +304,16 @@ def test_llm_advisory_cannot_produce_supported(
 def test_verify_edit_no_facts(
     mock_nlp: MagicMock, mock_nli: MagicMock
 ) -> None:
-    nlp_mock = MagicMock()
-    doc_mock = MagicMock()
-    doc_mock.ents = []
-    nlp_mock.return_value = doc_mock
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     nli_mock = MagicMock()
     import numpy as np
     nli_mock.predict.return_value = np.array([[0.3, 0.3, 0.4]])
     mock_nli.return_value = nli_mock
 
-    edit = _make_edit(evidence_facts=[])
-    report = verify_edit(edit, [])
+    empty_facts: list[Any] = []
+    edit = _make_edit(evidence_facts=empty_facts)
+    report = verify_edit(edit, empty_facts)
     # Should still return a report without crashing
     assert isinstance(report, VerificationReport)
     assert report.entailment_score == 0.0  # no facts → no entailment
@@ -342,9 +327,7 @@ def test_canonical_alias_expansion_counts_as_span_overlap(
     """Expanding a grounded alias (py -> Python) counts as span-grounded."""
     import numpy as np
 
-    nlp_mock = MagicMock()
-    nlp_mock.return_value.ents = []
-    mock_nlp.return_value = nlp_mock
+    mock_nlp.return_value = _make_nlp_mock()
 
     nli_mock = MagicMock()
     nli_mock.predict.return_value = np.array([[0.05, 0.90, 0.05]])
