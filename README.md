@@ -28,39 +28,47 @@
 
 ```mermaid
 flowchart TB
-    subgraph Client["Frontend (React + Vite + TanStack Query)"]
-        UI1["ResumeJDInputScreen (+ Dynamic Samples & ATS Sliders)"]
-        UI2["CandidateEvidenceReviewScreen (+ Action Guidance & Bulk Menu)"]
-        UI3["ATSAnalysisScreen (+ Skill Diagnostics)"]
-        UI4["CounterfactualRecommendationsScreen (+ Confirm/Reject)"]
-        UI5["ComparisonScreen + ResearchDashboard"]
+    subgraph Client ["Frontend UI - React and Vite"]
+        UI1["ResumeJDInputScreen - Samples and ATS Sliders"]
+        UI2["CandidateEvidenceReviewScreen - Hints and Bulk Menu"]
+        UI3["ATSAnalysisScreen - Score and Skill Diagnostics"]
+        UI4["CounterfactualRecommendationsScreen - Review Edits"]
+        UI5["ComparisonScreen and ResearchDashboard"]
     end
 
-    subgraph Extraction["Ingestion & Requirement Extraction"]
-        ING["Ingestion Service (PDF/OCR, DOCX, Manual)"]
-        EXT["Evidence Extractor (spaCy NER + Skill Rules)"]
-        EVB["Evidence Bank (Immutable Claims)"]
-        JDA["JD Analyzer (Canonical Skill Taxonomy)"]
+    subgraph Extraction ["Ingestion and JD Extraction"]
+        ING["Ingestion Service - PDF, OCR, DOCX, Manual"]
+        EXT["Evidence Extractor - spaCy NER and Skill Rules"]
+        EVB["Evidence Bank - Immutable Claims"]
+        JDA["JD Analyzer - Canonical Skill Map"]
     end
 
-    subgraph Recourse["Scoring, Optimization & NLI Verification"]
-        ATS["ATS Scorer (Jaccard Skill Overlap + SBERT)"]
-        REC["Recourse Engine (6 Truth-Constrained Strategies)"]
-        OPT["BoundedSubsetSearch Optimizer (Minimal Cost)"]
-        VER["4-Step Verifier (Span + NER + Cross-Encoder NLI)"]
-        EXP["Explanation & Export Services (.txt / .pdf)"]
-        LOG["Experiment Logger & Baseline Simulator"]
+    subgraph Recourse ["Scoring, Optimization and NLI Verification"]
+        ATS["ATS Scorer - Skill Overlap and SBERT"]
+        REC["Recourse Engine - 6 Grounded Strategies"]
+        OPT["BoundedSubsetSearch Optimizer"]
+        VER["4-Step Verifier - Span, NER and NLI"]
+        EXP["Explanation and Export Services"]
+        LOG["Experiment Logger and Baselines"]
     end
 
     UI1 --> ING
-    ING --> EXT --> EVB --> UI2
+    ING --> EXT
+    EXT --> EVB
+    EVB --> UI2
     UI1 --> JDA
     UI2 --> UI3
     EVB --> ATS
-    JDA --> ATS --> UI3
-    UI3 --> REC --> OPT --> VER --> EXP --> UI4
-    UI4 --> EXP --> UI5
-    EXP --> LOG --> UI5
+    JDA --> ATS
+    ATS --> UI3
+    UI3 --> REC
+    REC --> OPT
+    OPT --> VER
+    VER --> EXP
+    EXP --> UI4
+    UI4 --> UI5
+    EXP --> LOG
+    LOG --> UI5
 ```
 
 ### End-to-End Request Lifecycle
@@ -70,30 +78,30 @@ sequenceDiagram
     actor User
     participant UI as React App
     participant API as FastAPI Router
-    participant NLP as Scorer / Recourse / Verifier
+    participant NLP as Scorer and Verifier
     participant DB as SQLAlchemy DB
 
-    User->>UI: Load New/Old Sample or Upload PDF/DOCX + JD
-    UI->>API: POST /api/resumes/manual (or /upload) + POST /api/job-descriptions
-    API->>NLP: Extract CandidateFacts & JobRequirements
-    API->>DB: Persist ResumeDocument, CandidateFacts, JobRequirements
-    API-->>UI: Return Resume IDs & Extracted Counts
+    User->>UI: Load New or Old Sample or Upload Resume and JD
+    UI->>API: POST resume endpoint and POST job-descriptions
+    API->>NLP: Extract CandidateFacts and JobRequirements
+    API->>DB: Persist ResumeDocument, Facts and Requirements
+    API-->>UI: Return Resume IDs and Extracted Counts
 
-    User->>UI: Review Evidence Bank (Support All / Edit Statuses)
-    UI->>API: PATCH /api/candidates/{id}/evidence/{fact_id}
-    UI->>API: POST /api/analysis (weights + threshold)
-    API->>NLP: Compute Weighted Skill Overlap + SBERT Cosine
-    API-->>UI: Return ScoreBreakdown (matched/missing skills, decision)
+    User->>UI: Review Evidence Bank and Support Controls
+    UI->>API: PATCH evidence fact statuses
+    UI->>API: POST analysis with weights and threshold
+    API->>NLP: Compute Weighted Skill Overlap and SBERT Cosine
+    API-->>UI: Return ScoreBreakdown and matched or missing skills
 
     User->>UI: Generate Counterfactual Recommendations
-    UI->>API: POST /api/recourse/generate + POST /verify
-    API->>NLP: Generate Edits -> Optimize Minimal Subset -> Batch NLI Verify
-    API-->>UI: Return Feasible Edits, Costs, Projected Score & Reports
+    UI->>API: POST recourse generate and verify
+    API->>NLP: Generate Edits, Optimize Minimal Subset, Verify NLI
+    API-->>UI: Return Feasible Edits, Costs, Projected Score and Rationale
 
-    User->>UI: Accept & Generate Revised Resume
-    UI->>API: POST /api/recourse/{rv_id}/accept
-    API->>DB: Save Immutable ResumeVersion + Log ExperimentRun & Baselines
-    API-->>UI: Return Diff Comparison, Export Links (.txt/.pdf) & Dashboard Metrics
+    User->>UI: Accept and Generate Revised Resume
+    UI->>API: POST recourse accept
+    API->>DB: Save Immutable ResumeVersion and Log ExperimentRun
+    API-->>UI: Return Diff Comparison, Downloads and Dashboard Metrics
 ```
 
 ---
@@ -104,31 +112,35 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-    E["Proposed Edit + Linked CandidateFacts"] --> S1["Step 1: Canonical-Aware Source Span Check"]
-    S1 --> S2["Step 2 & 3: spaCy NER Entities (Proposed vs Evidence)"]
-    S2 --> S3["Step 4: Cross-Encoder NLI Entailment Score"]
-    S3 --> D{"Rule (d): New unverified entity detected?"}
-    D -- "Yes (Always checked first)" --> U["Unsupported"]
-    D -- "No" --> A{"Rule (a): Span grounded AND NLI >= 0.50?"}
-    A -- "Yes" --> SUP["Supported"]
-    A -- "No" --> B{"Rule (b): Span grounded AND NLI < 0.50?"}
-    B -- "Yes" --> PS["Partially Supported"]
-    B -- "No" --> NC["Needs Confirmation"]
+    E["Proposed Edit and Linked CandidateFacts"] --> S1["Step 1: Canonical Source Span Check"]
+    S1 --> S2["Steps 2 and 3: spaCy NER Entity Comparison"]
+    S2 --> S3["Step 4: Cross-Encoder NLI Entailment"]
+    S3 --> D{"Rule d: Unverified new entity detected?"}
+    D -->|"Yes"| U["Unsupported"]
+    D -->|"No"| A{"Rule a: Span grounded and NLI at least 0.50?"}
+    A -->|"Yes"| SUP["Supported"]
+    A -->|"No"| B{"Rule b: Span grounded and NLI below 0.50?"}
+    B -->|"Yes"| PS["Partially Supported"]
+    B -->|"No"| NC["Needs Confirmation"]
 ```
 
 ### Mathematical Formulations
 
-- **Simulated ATS Score**:
+**Simulated ATS Score** (`decision` is `pass` iff score meets or exceeds threshold $\tau$):
 
-  $$\text{Score}_{\text{ATS}}(R, J) = w_{\text{skill}} \cdot \frac{|T_R \cap T_J|}{|T_R \cup T_J|} + w_{\text{sbert}} \cdot \cos\bigl(\mathbf{e}(R), \mathbf{e}(J)\bigr)$$
+$$
+\text{Score}_{\text{ATS}}(R, J) = w_{\text{skill}} \cdot \frac{|T_R \cap T_J|}{|T_R \cup T_J|} + w_{\text{sbert}} \cdot \cos\bigl(\mathbf{e}(R), \mathbf{e}(J)\bigr)
+$$
 
-  where $w_{\text{skill}} + w_{\text{sbert}} = 1.0$, $T_R, T_J$ are extracted composite/canonical technical token sets, and $\mathbf{e}(\cdot)$ is the `all-MiniLM-L6-v2` SBERT embedding. Decision is `pass` iff $\text{Score}_{\text{ATS}} \ge \tau$.
+where $w_{\text{skill}} + w_{\text{sbert}} = 1.0$, $T_R, T_J$ are extracted technical token sets, and $\mathbf{e}(\cdot)$ is the `all-MiniLM-L6-v2` SBERT embedding.
 
-- **Composite Edit Cost** (minimized by `BoundedSubsetSearch`):
+**Composite Edit Cost** (minimized by `BoundedSubsetSearch`):
 
-  $$C(e) = w_1 \cdot \text{norm\_Levenshtein}(o, p) + w_2 \cdot \frac{N_{\text{changed}}}{N_{\text{stmts}}} + w_3 \cdot \bigl(1 - \cos(\mathbf{e}(o), \mathbf{e}(p))\bigr) + w_4 \cdot \frac{N_{\text{moved}}}{N_{\text{sections}}}$$
+$$
+C(e) = w_1 \cdot \text{norm\_Levenshtein}(o, p) + w_2 \cdot \frac{N_{\text{changed}}}{N_{\text{stmts}}} + w_3 \cdot \bigl(1 - \cos(\mathbf{e}(o), \mathbf{e}(p))\bigr) + w_4 \cdot \frac{N_{\text{moved}}}{N_{\text{sections}}}
+$$
 
-  Default weights: $w_1 = w_2 = w_3 = w_4 = 0.25$. Fabrication and structural section/contact invariants are never relaxed.
+Default weights: $w_1 = w_2 = w_3 = w_4 = 0.25$. Fabrication and structural invariants are never relaxed.
 
 ---
 
