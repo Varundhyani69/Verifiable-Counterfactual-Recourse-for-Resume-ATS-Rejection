@@ -3,6 +3,8 @@ import type {
   RecourseGenerateResponse,
   VerifyResponse,
   EditStatusUpdateResponse,
+  AcceptRecourseRequest,
+  AcceptRecourseResponse,
 } from '../types/recourse'
 
 export async function generateRecourse(
@@ -31,5 +33,15 @@ export async function updateEditStatus(
   return apiRequest<EditStatusUpdateResponse>(`/api/recourse/edits/${editId}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ action }),
+  })
+}
+
+export async function acceptRecourse(
+  resumeVersionId: string,
+  payload: AcceptRecourseRequest,
+): Promise<AcceptRecourseResponse> {
+  return apiRequest<AcceptRecourseResponse>(`/api/recourse/${resumeVersionId}/accept`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
   })
 }

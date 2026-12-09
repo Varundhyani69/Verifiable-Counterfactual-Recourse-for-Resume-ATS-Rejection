@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from backend.app.schemas.analysis import ExplanationCardResponse
 
 # ── Optimizer configuration ───────────────────────────────────────────────────
 
@@ -34,7 +35,7 @@ class OptimizationConfig(BaseModel):
     threshold: float = Field(0.5, ge=0.0, le=1.0)
 
     @model_validator(mode="after")
-    def weights_must_sum_to_one(self) -> "OptimizationConfig":
+    def weights_must_sum_to_one(self) -> OptimizationConfig:
         total = (
             self.levenshtein_weight
             + self.changed_statements_weight
@@ -80,7 +81,7 @@ class ProposedEditResponse(BaseModel):
 class PartialResult(BaseModel):
     """Lowest-cost partial edit set returned when optimization is infeasible."""
 
-    edits: list[ProposedEditResponse]
+    edits: list[ExplanationCardResponse]
     total_edit_cost: float
     projected_score: float
 
@@ -98,7 +99,7 @@ class RecourseGenerateResponse(BaseModel):
     status: Literal["feasible", "infeasible"]
 
     # Feasible fields
-    accepted_edits: list[ProposedEditResponse] | None = None
+    accepted_edits: list[ExplanationCardResponse] | None = None
     total_edit_cost: float | None = None
     projected_score: float | None = None
     projected_decision: Literal["pass", "fail"] | None = None
@@ -108,6 +109,30 @@ class RecourseGenerateResponse(BaseModel):
     detail: str | None = None
     constraints_violated: list[str] | None = None
     partial_result: PartialResult | None = None
+
+
+class AcceptRecourseRequest(BaseModel):
+    """Request body for POST /api/recourse/{resume_version_id}/accept."""
+
+    accepted_edit_ids: list[uuid.UUID] = Field(default_factory=list)
+    job_description_id: uuid.UUID | None = None
+    baseline_method: Literal["original_resume", "generic_llm", "proposed"] = "proposed"
+    random_seed: int | None = None
+    skill_overlap_weight: float = Field(0.5, ge=0.0, le=1.0)
+    sbert_weight: float = Field(0.5, ge=0.0, le=1.0)
+    threshold: float = Field(0.5, ge=0.0, le=1.0)
+
+
+class AcceptRecourseResponse(BaseModel):
+    """Response body for POST /api/recourse/{resume_version_id}/accept."""
+
+    resume_version_id: uuid.UUID
+    version_number: int
+    content: str
+    ats_score: float | None
+    decision: Literal["pass", "fail"] | None
+    experiment_run_id: uuid.UUID | None
+    download_urls: dict[str, str]
 
 
 # ── Internal data-transfer objects ───────────────────────────────────────────

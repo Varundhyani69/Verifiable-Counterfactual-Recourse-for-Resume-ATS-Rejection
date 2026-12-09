@@ -23,9 +23,25 @@ export function ResumeJDInputScreen() {
   const [fileError, setFileError] = useState<string | null>(null)
   const [resumeText, setResumeText] = useState('')
   const [jdText, setJdText] = useState('')
+  const [submittedResumeKey, setSubmittedResumeKey] = useState<string | null>(null)
+  const [submittedResume, setSubmittedResume] = useState<{
+    id: string
+    candidate_id: string
+    extracted_text: string
+  } | null>(null)
+
+  const currentResumeKey =
+    mode === 'upload'
+      ? selectedFile
+        ? `file:${selectedFile.name}:${selectedFile.size}:${selectedFile.lastModified}`
+        : 'file:none'
+      : `text:${resumeText}`
 
   const resumeMutation = useMutation({
     mutationFn: async () => {
+      if (submittedResume && submittedResumeKey === currentResumeKey) {
+        return submittedResume
+      }
       const candidateId = session.candidateId ?? crypto.randomUUID()
       if (mode === 'upload') {
         if (!selectedFile) throw new Error('No file selected')
@@ -58,10 +74,19 @@ export function ResumeJDInputScreen() {
     e.preventDefault()
     try {
       const resume = await resumeMutation.mutateAsync()
+      setSubmittedResume(resume)
+      setSubmittedResumeKey(currentResumeKey)
+      setSession({
+        resumeId: resume.id,
+        candidateId: resume.candidate_id,
+        baselineText: resume.extracted_text,
+      })
+
       const jd = await jdMutation.mutateAsync(jdText)
       setSession({
         resumeId: resume.id,
         candidateId: resume.candidate_id,
+        baselineText: resume.extracted_text,
         jobDescriptionId: jd.id,
       })
       navigate('/evidence')

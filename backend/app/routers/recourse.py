@@ -16,27 +16,40 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
+from backend.app.exceptions import ResourceNotFoundError
 from backend.app.response import error_response, success_response
 from backend.app.schemas.analysis import (
     EditStatusUpdateRequest,
     EditStatusUpdateResponse,
+    ExplanationCardResponse,
     VerificationReportResponse,
     VerifyResponse,
 )
 from backend.app.schemas.recourse import (
-    OptimizationConfig,
+    AcceptRecourseRequest,
+    AcceptRecourseResponse,
     PartialResult,
-    ProposedEditResponse,
     RecourseGenerateRequest,
     RecourseGenerateResponse,
 )
+from backend.app.services import explanation_service as explanation_svc
+from backend.app.services import export_service as export_svc
 from backend.app.services import optimizer as optimizer_svc
 from backend.app.services import recourse_engine
 from backend.app.services import verifier as verifier_svc
-from backend.app.services import explanation_service as explanation_svc
-from backend.app.exceptions import ResourceNotFoundError
+from backend.app.services.ats_scorer import ScoringConfig
 
 router = APIRouter(tags=["recourse"])
+
+
+def _to_explanation_card_response(edit: object) -> ExplanationCardResponse:
+    """Convert a ProposedEdit ORM instance into an ExplanationCardResponse."""
+    card = explanation_svc.build_card(
+        edit,  # type: ignore[arg-type]
+        list(getattr(edit, "evidence_facts", [])),
+        list(getattr(edit, "job_requirements", [])),
+    )
+    return ExplanationCardResponse.model_validate(card.model_dump())
 
 
 @router.post("/recourse/generate")
@@ -77,6 +90,7 @@ async def generate_recourse(
 
     # ── Fetch supporting data for optimizer ───────────────────────────────
     from sqlalchemy import select
+
     from backend.app.models.candidate_fact import CandidateFact
     from backend.app.models.enums import VerificationStatus
     from backend.app.models.job_requirement import JobRequirement
@@ -126,29 +140,26 @@ async def generate_recourse(
     if opt_result.status == "infeasible":
         # Build partial result
         partial_edits = [
-            ProposedEditResponse(
-                id=e.id,
-                original_text=e.original_text,
-                proposed_text=e.proposed_text,
-                edit_type=str(e.edit_type.value) if hasattr(e.edit_type, "value") else str(e.edit_type),
-                evidence_fact_ids=[f.id for f in e.evidence_facts],
-                job_requirement_ids=[r.id for r in e.job_requirements],
-                verification_status=str(e.verification_status.value) if hasattr(e.verification_status, "value") else str(e.verification_status),
-                edit_cost=e.edit_cost,
-                score_contribution=e.score_contribution,
-            )
+            _to_explanation_card_response(e)
             for e in (opt_result.partial_result.edits if opt_result.partial_result else [])
         ]
         partial = PartialResult(
             edits=partial_edits,
-            total_edit_cost=opt_result.partial_result.total_edit_cost if opt_result.partial_result else 0.0,
-            projected_score=opt_result.partial_result.projected_score if opt_result.partial_result else 0.0,
+            total_edit_cost=(
+                opt_result.partial_result.total_edit_cost if opt_result.partial_result else 0.0
+            ),
+            projected_score=(
+                opt_result.partial_result.projected_score if opt_result.partial_result else 0.0
+            ),
         )
         response = RecourseGenerateResponse(
             recourse_id=recourse_id,
             status="infeasible",
             reason="threshold",
-            detail="No subset of edits could cross the ATS threshold while satisfying all constraints.",
+            detail=(
+                "No subset of edits could cross the ATS threshold "
+                "while satisfying all constraints."
+            ),
             constraints_violated=opt_result.constraints_violated,
             partial_result=partial,
         )
@@ -156,17 +167,7 @@ async def generate_recourse(
 
     # ── Build feasible response ───────────────────────────────────────────
     accepted_edit_responses = [
-        ProposedEditResponse(
-            id=e.id,
-            original_text=e.original_text,
-            proposed_text=e.proposed_text,
-            edit_type=str(e.edit_type.value) if hasattr(e.edit_type, "value") else str(e.edit_type),
-            evidence_fact_ids=[f.id for f in e.evidence_facts],
-            job_requirement_ids=[r.id for r in e.job_requirements],
-            verification_status=str(e.verification_status.value) if hasattr(e.verification_status, "value") else str(e.verification_status),
-            edit_cost=e.edit_cost,
-            score_contribution=e.score_contribution,
-        )
+        _to_explanation_card_response(e)
         for e in opt_result.accepted_edits
     ]
 
@@ -204,7 +205,9 @@ async def verify_recourse(
             resume_version_id=resume_version_id,
             llm_config=None,  # LLM advisory disabled by default
         )
+        db.commit()
     except ResourceNotFoundError as exc:
+        db.rollback()
         return error_response("NOT_FOUND", exc.message, status_code=404)  # type: ignore[return-value]
 
     report_responses = [
@@ -247,9 +250,13 @@ async def update_edit_status(
             edit = explanation_svc.confirm_edit(db=db, edit_id=edit_id)
         else:
             edit = explanation_svc.reject_edit(db=db, edit_id=edit_id)
+        db.commit()
+        db.refresh(edit)
     except ResourceNotFoundError as exc:
+        db.rollback()
         return error_response("NOT_FOUND", exc.message, status_code=404)  # type: ignore[return-value]
     except ValueError as exc:
+        db.rollback()
         return error_response("INVALID_REQUEST", str(exc), status_code=422)  # type: ignore[return-value]
 
     status_val = (
@@ -264,3 +271,66 @@ async def update_edit_status(
         action_applied=body.action,
     )
     return success_response(response.model_dump(mode="json"))  # type: ignore[return-value]
+
+
+# ── POST /api/recourse/{resume_version_id}/accept ─────────────────────────────
+
+@router.post("/recourse/{resume_version_id}/accept")
+async def accept_recourse(
+    resume_version_id: uuid.UUID,
+    body: AcceptRecourseRequest,
+    db: Session = Depends(get_db),
+) -> dict:  # type: ignore[type-arg]
+    """
+    Accept selected counterfactual edits, create a new ResumeVersion (v2+),
+    re-score it against the job description, and return download URLs.
+
+    Requirements: 9.1–9.6
+    """
+    try:
+        cfg = ScoringConfig(
+            skill_overlap_weight=body.skill_overlap_weight,
+            sbert_weight=body.sbert_weight,
+            threshold=body.threshold,
+            sbert_model_name="all-MiniLM-L6-v2",
+        )
+    except ValueError as exc:
+        return error_response("INVALID_REQUEST", str(exc), status_code=422)  # type: ignore[return-value]
+
+    try:
+        new_version, experiment_run = export_svc.accept_recourse(
+            db=db,
+            resume_version_id=resume_version_id,
+            accepted_edit_ids=body.accepted_edit_ids,
+            job_description_id=body.job_description_id,
+            baseline_method=body.baseline_method,
+            random_seed=body.random_seed,
+            scoring_config=cfg,
+        )
+    except ResourceNotFoundError as exc:
+        db.rollback()
+        return error_response("NOT_FOUND", exc.message, status_code=404)  # type: ignore[return-value]
+    except RuntimeError as exc:
+        db.rollback()
+        return error_response("SBERT_FAILURE", str(exc), status_code=502)  # type: ignore[return-value]
+
+    raw_decision = new_version.decision
+    if raw_decision is None:
+        decision_str: str | None = None
+    elif hasattr(raw_decision, "value"):
+        decision_str = raw_decision.value
+    else:
+        decision_str = str(raw_decision)
+    response = AcceptRecourseResponse(
+        resume_version_id=new_version.id,
+        version_number=new_version.version_number,
+        content=new_version.content,
+        ats_score=new_version.ats_score,
+        decision=decision_str,  # type: ignore[arg-type]
+        experiment_run_id=experiment_run.id if experiment_run is not None else None,
+        download_urls={
+            "txt": f"/api/resumes/versions/{new_version.id}/download?format=txt",
+            "pdf": f"/api/resumes/versions/{new_version.id}/download?format=pdf",
+        },
+    )
+    return success_response(response.model_dump(mode="json"), status_code=201)

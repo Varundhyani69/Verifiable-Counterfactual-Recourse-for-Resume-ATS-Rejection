@@ -74,3 +74,26 @@ export interface EditStatusUpdateResponse {
   verification_status: string
   action_applied: string
 }
+
+export interface AcceptRecourseRequest {
+  accepted_edit_ids: string[]
+  job_description_id?: string
+  baseline_method?: 'original_resume' | 'generic_llm' | 'proposed'
+  random_seed?: number | null
+  skill_overlap_weight?: number
+  sbert_weight?: number
+  threshold?: number
+}
+
+export interface AcceptRecourseResponse {
+  resume_version_id: string
+  version_number: number
+  content: string
+  ats_score: number | null
+  decision: 'pass' | 'fail' | null
+  experiment_run_id: string | null
+  download_urls: {
+    txt: string
+    pdf: string
+  }
+}

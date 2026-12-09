@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from backend.app.database import get_db
-from backend.app.response import success_response
+from backend.app.exceptions import ResourceNotFoundError
+from backend.app.models.resume_version import ResumeVersion
+from backend.app.response import error_response, success_response
 from backend.app.schemas.ingestion import ManualIngestionRequest, ResumeDocumentResponse
-from backend.app.services import evidence_extractor, ingestion_service
+from backend.app.services import evidence_extractor, export_service, ingestion_service
 
 router = APIRouter(tags=["resumes"])
 
@@ -71,6 +74,43 @@ async def manual_resume(
 
     doc_response = ResumeDocumentResponse.model_validate(resume)
     return success_response(doc_response.model_dump(mode="json"), status_code=201)  # type: ignore[return-value]
+
+
+@router.get("/resumes/versions/{version_id}/download")
+async def download_resume_version(
+    version_id: uuid.UUID,
+    format: str = Query("txt"),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Download a ResumeVersion as plain-text (.txt) or PDF (.pdf)."""
+    fmt = format.lower()
+    if fmt not in ("txt", "pdf"):
+        return error_response(
+            "INVALID_REQUEST",
+            f"Unsupported download format '{format}'. Allowed: txt, pdf.",
+            status_code=422,
+        )
+
+    version = db.get(ResumeVersion, version_id)
+    if version is None:
+        raise ResourceNotFoundError("ResumeVersion", str(version_id))
+
+    if fmt == "txt":
+        data = export_service.export_txt(version)
+        media_type = "text/plain; charset=utf-8"
+    else:
+        data = export_service.export_pdf(version)
+        media_type = "application/pdf"
+
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="resume_v{version.version_number}.{fmt}"'
+            )
+        },
+    )
 
 
 @router.get("/resumes/{resume_id}")

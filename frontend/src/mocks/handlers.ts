@@ -156,6 +156,56 @@ export const handlers = [
     })
   }),
 
+  http.post('/api/recourse/:resumeVersionId/accept', () => {
+    return HttpResponse.json({
+      data: {
+        resume_version_id: 'dddddddd-dddd-dddd-dddd-ddddddddddd2',
+        version_number: 2,
+        content: 'Developed Python-based software solutions.',
+        ats_score: 0.87,
+        decision: 'pass',
+        experiment_run_id: 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+        download_urls: {
+          txt: '/api/resumes/versions/dddddddd-dddd-dddd-dddd-ddddddddddd2/download?format=txt',
+          pdf: '/api/resumes/versions/dddddddd-dddd-dddd-dddd-ddddddddddd2/download?format=pdf',
+        },
+      },
+    }, { status: 201 })
+  }),
+
+  http.get('/api/resumes/versions/:versionId/download', ({ request }) => {
+    const url = new URL(request.url)
+    const fmt = url.searchParams.get('format') ?? 'txt'
+    if (fmt === 'pdf') {
+      return new HttpResponse(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+        headers: { 'Content-Type': 'application/pdf' },
+      })
+    }
+    return new HttpResponse('Developed Python-based software solutions.', {
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    })
+  }),
+
+  http.get('/api/experiments', () => {
+    return HttpResponse.json({
+      data: {
+        items: [
+          {
+            id: 'ffffffff-ffff-ffff-ffff-ffffffffffff',
+            baseline_method: 'proposed',
+            original_score: 0.4,
+            final_score: 0.72,
+            decision_flipped: true,
+            created_at: new Date().toISOString(),
+          },
+        ],
+        total: 1,
+        page: 1,
+        page_size: 20,
+      },
+    })
+  }),
+
   http.post('/api/experiments', () => {
     return HttpResponse.json({
       data: {

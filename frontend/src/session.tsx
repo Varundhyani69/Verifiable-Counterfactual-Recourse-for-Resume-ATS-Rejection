@@ -1,15 +1,17 @@
 import React, { createContext, useContext, useState, useCallback } from 'react'
 import type { AnalysisResponse } from './types/analysis'
-import type { RecourseGenerateResponse } from './types/recourse'
+import type { AcceptRecourseResponse, RecourseGenerateResponse } from './types/recourse'
 
 export interface Session {
   resumeId?: string
   candidateId?: string
+  baselineText?: string
   jobDescriptionId?: string
   resumeVersionId?: string
   recourseId?: string
   analysisResult?: AnalysisResponse
   recourseResult?: RecourseGenerateResponse
+  acceptResult?: AcceptRecourseResponse
 }
 
 interface SessionContextValue {

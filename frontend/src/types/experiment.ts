@@ -34,3 +34,43 @@ export interface ExperimentRunResponse {
   random_seed: number | null
   created_at: string
 }
+
+export interface ExperimentRunSummary {
+  id: string
+  baseline_method: string
+  original_score: number
+  final_score: number
+  decision_flipped: boolean
+  created_at: string
+}
+
+export interface PaginatedExperimentsResponse {
+  items: ExperimentRunSummary[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export interface ProposedEditSummary {
+  id: string
+  edit_type: string
+  original_text: string
+  proposed_text: string
+  verification_status: string
+  edit_cost: number
+}
+
+export interface ExperimentReportResponse {
+  run: ExperimentRunResponse
+  all_edits: ProposedEditSummary[]
+}
+
+export interface ExperimentFilters {
+  baseline_method?: string
+  start_date?: string
+  end_date?: string
+  threshold?: string
+  model_name?: string
+  page?: number
+  page_size?: number
+}

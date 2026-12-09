@@ -21,7 +21,8 @@ from backend.app.schemas.analysis import (
     AnalysisResponse,
     ScoreBreakdown,
 )
-from backend.app.services.ats_scorer import ScoringConfig, score as ats_score
+from backend.app.services.ats_scorer import ScoringConfig
+from backend.app.services.ats_scorer import score as ats_score
 
 router = APIRouter(tags=["analysis"])
 
@@ -100,10 +101,11 @@ async def create_analysis(
         version_number=version_number,
         content=resume.extracted_text,
         ats_score=result.total_score,
-        decision=result.decision,  # type: ignore[arg-type]
+        decision=result.decision,
     )
     db.add(rv)
-    db.flush()
+    db.commit()
+    db.refresh(rv)
 
     # ── Build response ────────────────────────────────────────────────────
     response = AnalysisResponse(
