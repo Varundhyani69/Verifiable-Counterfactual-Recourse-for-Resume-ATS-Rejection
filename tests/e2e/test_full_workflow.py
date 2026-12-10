@@ -111,17 +111,35 @@ def test_full_happy_path_workflow() -> None:
                 )
 
                 # 8. Verify edits with real spaCy + CrossEncoder NLI pipeline
-                r8 = client.post(f"/api/recourse/{rv_id}/verify")
+                recourse_id = rec_data["recourse_id"]
+                r8 = client.post(f"/api/recourse/{rv_id}/verify?recourse_run_id={recourse_id}")
                 assert r8.status_code == 200
                 reports = r8.json()["data"]["verification_reports"]
                 assert len(reports) >= len(edits)
 
+                # Resolve Needs Confirmation edits before strict acceptance
+                by_edit_id = {r["edit_id"]: r["assigned_status"] for r in reports}
+                eligible_ids: list[str] = []
+                for e in edits:
+                    eid = e["id"]
+                    st = by_edit_id.get(eid, e.get("verification_status", "Needs Confirmation"))
+                    if st == "Needs Confirmation":
+                        patch_r = client.patch(
+                            f"/api/recourse/edits/{eid}/status",
+                            json={"action": "confirm"},
+                        )
+                        assert patch_r.status_code == 200
+                        eligible_ids.append(eid)
+                    elif st != "Unsupported":
+                        eligible_ids.append(eid)
+
                 # 9. Accept recourse edits -> creates v2 + ExperimentRun
-                edit_ids = [e["id"] for e in edits]
                 r9 = client.post(
                     f"/api/recourse/{rv_id}/accept",
                     json={
-                        "edit_ids": edit_ids,
+                        "edit_ids": eligible_ids,
+                        "recourse_run_id": recourse_id,
+                        "allow_partially_supported": True,
                         "job_description_id": jd_id,
                         "threshold": 0.45,
                         "log_experiment": True,
@@ -134,14 +152,17 @@ def test_full_happy_path_workflow() -> None:
                 run_id = accept_data["experiment_run_id"]
                 assert run_id is not None
 
-                # 10. Download txt and pdf exports
+                # 10. Download txt and pdf exports and inspect actual file contents
                 r10_txt = client.get(f"/api/resumes/versions/{v2_id}/download?format=txt")
                 assert r10_txt.status_code == 200
-                assert len(r10_txt.content) > 0
+                txt_decoded = r10_txt.content.decode("utf-8")
+                assert len(txt_decoded) > 0
+                assert txt_decoded == accept_data["content"]
 
                 r10_pdf = client.get(f"/api/resumes/versions/{v2_id}/download?format=pdf")
                 assert r10_pdf.status_code == 200
                 assert r10_pdf.content.startswith(b"%PDF")
+                assert len(r10_pdf.content) > 500
 
                 # 11. Retrieve logged experiment run
                 r11 = client.get(f"/api/experiments/{run_id}")

@@ -119,7 +119,7 @@ def test_get_experiment_not_found(api: tuple[TestClient, Session]) -> None:
     assert resp.status_code == 404
 
 
-def test_run_baselines_generates_original_and_generic_llm(
+def test_run_baselines_generates_original_and_heuristic_baseline(
     api: tuple[TestClient, Session],
 ) -> None:
     client, db = api
@@ -139,15 +139,86 @@ def test_run_baselines_generates_original_and_generic_llm(
     data = resp.json()["data"]
     assert data["created_count"] == 2
     methods = {r["baseline_method"] for r in data["runs"]}
-    assert methods == {"original_resume", "generic_llm"}
+    assert methods == {"original_resume", "heuristic_baseline"}
 
-    # Idempotent on repeat call
+    # Idempotent on repeat call with same config
     resp2 = client.post(
         "/api/experiments/run-baselines",
         json={
             "resume_id": str(resume.id),
             "job_description_id": str(jd.id),
+            "threshold": 0.5,
         },
     )
     assert resp2.status_code == 200
     assert resp2.json()["data"]["created_count"] == 0
+
+
+
+def test_run_baselines_with_mocked_openai_generates_genuine_llm_baseline(
+    api: tuple[TestClient, Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When include_llm=true and OpenAI is mocked, genuine generic_llm run logs tokens and cost."""
+    from backend.app.services import llm_service
+    from backend.app.services.llm_service import LLMMetadata, LLMRewriteEdit, LLMRewriteOutput
+
+    client, db = api
+    resume = seed_resume(db, text_content="Alex Rivera\nSkills\nPython, SQL")
+    jd = seed_job_description(db, text_content="Python, Docker, Kubernetes required.")
+    db.commit()
+
+    def _fake_llm_status(*_a: Any, **_k: Any) -> dict[str, Any]:
+        return {
+            "llm_enabled": True,
+            "provider": "openai",
+            "model": "gpt-4o-mini",
+            "api_key_present": True,
+            "ready": True,
+            "disclosure": "mocked",
+        }
+
+    def _fake_rewrite(**_kw: Any) -> tuple[LLMRewriteOutput, LLMMetadata]:
+        return (
+            LLMRewriteOutput(
+                revised_resume="Alex Rivera\nSkills\nPython, SQL, Docker, Kubernetes",
+                edits=[
+                    LLMRewriteEdit(
+                        original_text="Python, SQL",
+                        proposed_text="Python, SQL, Docker, Kubernetes",
+                        edit_type="rephrase",
+                    )
+                ],
+            ),
+            LLMMetadata(
+                provider="openai",
+                model="gpt-4o-mini",
+                prompt_tokens=200,
+                completion_tokens=60,
+                total_tokens=260,
+                duration_ms=110.5,
+                estimated_cost_usd=0.000066,
+                prompt_version="baseline-rewrite-v1",
+            ),
+        )
+
+    monkeypatch.setattr(llm_service, "resolve_llm_status", _fake_llm_status)
+    monkeypatch.setattr(llm_service, "generate_llm_baseline_rewrite", _fake_rewrite)
+
+    resp = client.post(
+        "/api/experiments/run-baselines",
+        json={
+            "resume_id": str(resume.id),
+            "job_description_id": str(jd.id),
+            "threshold": 0.5,
+            "include_llm": True,
+        },
+    )
+    assert resp.status_code == 201
+    runs = resp.json()["data"]["runs"]
+    by_method = {r["baseline_method"]: r for r in runs}
+    assert set(by_method.keys()) == {"original_resume", "heuristic_baseline", "generic_llm"}
+    llm_run = by_method["generic_llm"]
+    assert llm_run["token_usage"]["total_tokens"] == 260
+    assert llm_run["estimated_cost_usd"] == pytest.approx(0.000066)
+    assert llm_run["model_configuration"]["llm_provider"] == "openai"

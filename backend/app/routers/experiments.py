@@ -103,6 +103,7 @@ async def run_baselines(
         resume_id=req.resume_id,
         job_description_id=req.job_description_id,
         threshold=req.threshold,
+        include_llm=req.include_llm,
     )
     runs = [ExperimentRunResponse.model_validate(r).model_dump(mode="json") for r in created]
     return success_response(

@@ -202,3 +202,39 @@ describe('CounterfactualRecommendationsScreen', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument()
   })
 })
+
+
+describe('Acceptance Safety & Selection', () => {
+  it('stays on recommendations page and shows error alert when accept fails', async () => {
+    server.use(
+      http.post('/api/recourse/:rvId/accept', () =>
+        HttpResponse.json(
+          { error: { code: 'UNRESOLVED_EDIT', message: 'Backend rejected unsafe edit set.' } },
+          { status: 422 },
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    renderRecommendations(mockRecourse)
+
+    const acceptBtn = screen.getByRole('button', { name: /accept & generate resume/i })
+    await user.click(acceptBtn)
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent(/backend rejected unsafe edit set/i)
+    })
+    // Still on Recommendations screen, never navigated to /comparison on error
+    expect(screen.getByRole('heading', { name: /counterfactual recommendations/i })).toBeInTheDocument()
+  })
+
+  it('allows explicit select and deselect of eligible edits', async () => {
+    const user = userEvent.setup()
+    renderRecommendations(mockRecourse)
+
+    const supportedCheckbox = screen.getByLabelText(`Select edit ${EDIT_SUPPORTED_ID}`)
+    expect(supportedCheckbox).toBeChecked()
+    await user.click(supportedCheckbox)
+    expect(supportedCheckbox).not.toBeChecked()
+    expect(screen.getByRole('button', { name: /accept & generate resume \(0\)/i })).toBeDisabled()
+  })
+})

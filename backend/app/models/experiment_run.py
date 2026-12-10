@@ -93,6 +93,32 @@ class ExperimentRun(AppendOnlyMixin, UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=True,
         doc="NULL if no stochastic component was used",
     )
+    token_usage: Mapped[dict[str, int] | None] = mapped_column(
+        JSON,
+        nullable=True,
+        doc="Optional LLM token counts (prompt_tokens, completion_tokens, total_tokens)",
+    )
+    estimated_cost_usd: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
+        doc="Estimated USD cost when model pricing is available",
+    )
+    duration_ms: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
+        doc="Execution duration in milliseconds",
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="completed",
+        server_default="completed",
+        doc="Run status: completed | partial | failed",
+    )
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("status", "completed")
+        super().__init__(**kwargs)
 
     # Relationships
     all_edits: Mapped[list[ProposedEdit]] = relationship(

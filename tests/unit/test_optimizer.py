@@ -482,3 +482,60 @@ class TestOptimizationConfig:
                 semantic_change_weight=0.5,
                 moved_sections_weight=0.5,
             )
+
+
+
+class TestHardenedOptimizerConstraints:
+    """Verify strict evidence grounding, phone invariance, and non-silent scoring."""
+
+    def test_phone_change_violates_contact_block(self) -> None:
+        orig = "Alex Rivera\nalex@example.com | +1 (555) 123-4567\nSkills\nPython"
+        rev = "Alex Rivera\nalex@example.com | +1 (555) 999-0000\nSkills\nPython"
+        violated = opt_svc._check_structural_constraints(orig, rev, [])
+        assert "contact_block" in violated
+
+    def test_duplicate_section_heading_violates_section_preservation(self) -> None:
+        orig = "Alex Rivera\nSkills\nPython\nExperience\nBuilt APIs"
+        rev = "Alex Rivera\nSkills\nPython\nSkills\nDocker\nExperience\nBuilt APIs"
+        violated = opt_svc._check_structural_constraints(orig, rev, [])
+        assert "section_preservation" in violated
+
+    def test_evidence_policy_rejects_ungrounded_and_mixed_unsupported_edits(self) -> None:
+        empty_facts: list[Any] = []
+        no_fact_edit = _make_edit(
+            edit_type=EditType.REPHRASE,
+        )
+        no_fact_edit.evidence_facts = empty_facts
+        assert opt_svc._passes_evidence_policy(no_fact_edit) is False
+
+        mixed_edit = _make_edit(
+            edit_type=EditType.REPHRASE,
+            evidence_facts=[
+                _make_fact("Python", verification_status=VerificationStatus.SUPPORTED),
+                _make_fact("FakeAWS", verification_status=VerificationStatus.UNSUPPORTED),
+            ],
+        )
+        assert opt_svc._passes_evidence_policy(mixed_edit) is False
+
+        reorg_edit = _make_edit(
+            edit_type=EditType.REORGANIZE_SECTIONS,
+            evidence_facts=empty_facts,
+        )
+        assert opt_svc._passes_evidence_policy(reorg_edit) is True
+
+    def test_score_candidate_raises_when_full_ats_fails(self) -> None:
+        empty_cache: dict[str, float] = {}
+        with (
+            patch(
+                "backend.app.services.ats_scorer.score",
+                side_effect=RuntimeError("SBERT broken"),
+            ),
+            pytest.raises(RuntimeError, match="SBERT broken"),
+        ):
+            opt_svc._score_candidate(
+                "Python developer",
+                ["Python"],
+                "Need Python developer",
+                0.5,
+                empty_cache,
+            )

@@ -13,14 +13,19 @@ local HuggingFace Hub snapshots first to eliminate redundant network checks.
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from collections import OrderedDict
 from typing import Any
 
+logger = logging.getLogger(__name__)
+
 _lock = threading.Lock()
 _cache_lock = threading.Lock()
 _MAX_CACHE_ENTRIES = 1024
+_CHUNK_WORD_LIMIT = 180
+_CHUNK_STEP_WORDS = 128
 
 _spacy_cache: dict[str, Any] = {}
 _sbert_cache: dict[str, Any] = {}
@@ -154,12 +159,71 @@ def encode_texts_cached(model: Any, texts: list[str]) -> list[Any]:
     return results
 
 
-def cosine_similarity_cached(model: Any, text_a: str, text_b: str) -> float:
-    """Compute clamped [0.0, 1.0] SBERT cosine similarity using cached embeddings."""
+def _chunk_text_for_sbert(
+    text: str,
+    *,
+    window_words: int = _CHUNK_WORD_LIMIT,
+    step_words: int = _CHUNK_STEP_WORDS,
+) -> list[str]:
+    """
+    Split long documents into overlapping word windows for SBERT encoding.
+
+    Short documents (<= window_words) return a single chunk so short-text
+    behavior and mocked single-call unit tests remain exact.
+    """
+    words = text.split()
+    if len(words) <= window_words:
+        return [text]
+    chunks: list[str] = []
+    start = 0
+    while start < len(words):
+        end = min(len(words), start + window_words)
+        chunks.append(" ".join(words[start:end]))
+        if end >= len(words):
+            break
+        start += step_words
+    return chunks
+
+
+def encode_document_cached(model: Any, text: str) -> Any:
+    """
+    Encode a potentially long document via normalized mean pooling over chunks.
+
+    Logs only chunk count / error types—never resume or JD contents.
+    """
     import numpy as np
 
-    embs = encode_texts_cached(model, [text_a, text_b])
-    vec_a, vec_b = embs[0], embs[1]
+    chunks = _chunk_text_for_sbert(text)
+    if len(chunks) == 1:
+        return encode_texts_cached(model, chunks)[0]
+
+    chunk_vecs = encode_texts_cached(model, chunks)
+    normalized: list[Any] = []
+    for vec in chunk_vecs:
+        arr = np.asarray(vec, dtype=float)
+        norm = float(np.linalg.norm(arr))
+        if norm > 0.0:
+            normalized.append(arr / norm)
+    if not normalized:
+        return np.zeros_like(np.asarray(chunk_vecs[0], dtype=float))
+    pooled = np.mean(normalized, axis=0)
+    pooled_norm = float(np.linalg.norm(pooled))
+    return pooled / pooled_norm if pooled_norm > 0.0 else pooled
+
+
+def cosine_similarity_cached(model: Any, text_a: str, text_b: str) -> float:
+    """Compute clamped [0.0, 1.0] SBERT cosine similarity with chunked long-text support."""
+    import numpy as np
+
+    chunks_a = _chunk_text_for_sbert(text_a)
+    chunks_b = _chunk_text_for_sbert(text_b)
+    if len(chunks_a) == 1 and len(chunks_b) == 1:
+        embs = encode_texts_cached(model, [text_a, text_b])
+        vec_a, vec_b = embs[0], embs[1]
+    else:
+        vec_a = encode_document_cached(model, text_a)
+        vec_b = encode_document_cached(model, text_b)
+
     norm_a = float(np.linalg.norm(vec_a))
     norm_b = float(np.linalg.norm(vec_b))
     if norm_a == 0.0 or norm_b == 0.0:

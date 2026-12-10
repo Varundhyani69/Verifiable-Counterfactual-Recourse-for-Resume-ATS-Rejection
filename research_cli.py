@@ -144,7 +144,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     model_config: dict[str, Any] = config.get("model_configuration", {})
 
     # ── Validate baseline_method ──────────────────────────────────────────
-    allowed_baselines = {"original_resume", "generic_llm", "proposed"}
+    allowed_baselines = {
+        "original_resume",
+        "heuristic_baseline",
+        "generic_llm",
+        "proposed",
+    }
     if baseline not in allowed_baselines:
         print(
             f"ERROR: Invalid baseline_method '{baseline}'. "
@@ -327,7 +332,7 @@ def _execute_run(
         print(f"ERROR: ATS scoring failed: {exc}", file=sys.stderr)
         return 1
 
-    if baseline in ("original_resume", "generic_llm"):
+    if baseline in ("original_resume", "heuristic_baseline", "generic_llm"):
         try:
             from backend.app.services import baseline_service
 
@@ -804,7 +809,7 @@ def main() -> int:
     )
     run_parser.add_argument(
         "--baseline",
-        choices=["original_resume", "generic_llm", "proposed"],
+        choices=["original_resume", "heuristic_baseline", "generic_llm", "proposed"],
         default=None,
         help="Baseline method (overrides config file value).",
     )

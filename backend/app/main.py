@@ -8,6 +8,17 @@ every AppError (and FastAPI's built-in validation errors) into the uniform
 
 from __future__ import annotations
 
+import os
+import sys
+
+if "pytest" not in sys.modules and not os.environ.get("PYTEST_CURRENT_TEST"):
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(override=False)
+    except ImportError:
+        pass
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware

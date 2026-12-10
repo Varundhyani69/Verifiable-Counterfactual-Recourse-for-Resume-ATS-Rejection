@@ -32,5 +32,9 @@ export interface ExperimentRunResponse {
   total_edit_cost: number
   grounding_metrics: Record<string, number>
   random_seed: number | null
+  token_usage?: Record<string, number> | null
+  estimated_cost_usd?: number | null
+  duration_ms?: number | null
+  status?: string
   created_at: string
 }

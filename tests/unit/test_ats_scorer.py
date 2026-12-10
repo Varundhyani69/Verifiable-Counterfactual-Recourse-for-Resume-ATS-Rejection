@@ -13,6 +13,7 @@ Requirements: 4.1–4.9
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -251,3 +252,45 @@ def test_score_result_includes_diagnostics(mock_get_sbert: MagicMock) -> None:
     assert result.decision == "fail"
     assert result.gap_to_threshold > 0.0
     assert "docker" in result.score_summary.lower()
+
+
+
+def test_extended_composite_technical_skills_extracted() -> None:
+    """Ensure C, REST APIs, Data Science, and Power BI match accurately."""
+    from backend.app.services.ats_scorer import _extract_skill_tokens
+
+    jd_skills = _extract_skill_tokens(
+        "Seeking C engineer experienced in REST APIs, Data Science, and Power BI."
+    )
+    assert "c" in jd_skills
+    assert "c++" not in jd_skills
+    assert "rest api" in jd_skills
+    assert "data science" in jd_skills
+    assert "power bi" in jd_skills
+
+
+def test_long_document_sbert_chunking_preserves_late_sections() -> None:
+    """Chunked SBERT encoder averages chunk embeddings across long resumes (>180 words)."""
+    from backend.app.services.ml_models import _chunk_text_for_sbert, encode_document_cached
+
+    chunks = _chunk_text_for_sbert(" ".join(f"word{i}" for i in range(420)))
+    assert len(chunks) >= 3
+
+    calls: list[list[str]] = []
+
+    class _FakeModel:
+        def encode(
+            self,
+            texts: list[str],
+            convert_to_numpy: bool = True,
+            show_progress_bar: bool = False,
+        ) -> Any:
+            calls.append(list(texts))
+            import numpy as np
+
+            return np.ones((len(texts), 4), dtype=float)
+
+    vec = encode_document_cached(_FakeModel(), " ".join(f"tok{i}" for i in range(390)))
+    assert len(calls) == 1
+    assert len(calls[0]) > 1  # Split into multiple overlapping chunks
+    assert abs(float((vec**2).sum()) - 1.0) < 1e-5

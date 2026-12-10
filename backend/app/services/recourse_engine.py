@@ -700,6 +700,8 @@ def generate(
     db: Session,
     resume_version_id: uuid.UUID,
     job_description_id: uuid.UUID,
+    recourse_run_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> tuple[list[ProposedEdit], str, str | None, str | None]:
     """
     Generate ProposedEdits for a resume version against a job description.
@@ -870,6 +872,7 @@ def generate(
 
         edit = ProposedEdit(
             resume_version_id=resume_version_id,
+            recourse_run_id=recourse_run_id,
             original_text=orig,
             proposed_text=prop if prop else orig,  # remove_redundancy: keep original for display
             edit_type=edit_type,
@@ -887,8 +890,11 @@ def generate(
             "No edits passed all constraints after deduplication and validation."
         )
 
-    db.commit()
-    for edit in persisted_edits:
-        db.refresh(edit)
+    if commit:
+        db.commit()
+        for edit in persisted_edits:
+            db.refresh(edit)
+    else:
+        db.flush()
 
     return persisted_edits, "ok", None, None

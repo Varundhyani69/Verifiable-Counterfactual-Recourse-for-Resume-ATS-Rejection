@@ -182,18 +182,31 @@ class TestIngestionErrors:
         assert exc_info.value.http_status == 413
 
     def test_unsupported_file_type_415(self) -> None:
-        """Non-PDF/DOCX file raises UnsupportedFileTypeError (415)."""
+        """Non-PDF/DOCX/TXT file raises UnsupportedFileTypeError (415)."""
         db = _make_db_mock()
 
         with pytest.raises(UnsupportedFileTypeError) as exc_info:
             ingestion_service.ingest_file(
                 db=db,
                 file_data=b"not a document",
-                filename="resume.txt",
-                content_type="text/plain",
+                filename="resume.exe",
+                content_type="application/octet-stream",
                 candidate_id=uuid.uuid4(),
             )
         assert exc_info.value.http_status == 415
+
+    def test_txt_upload_supported_201(self) -> None:
+        """Plain text (.txt) uploads extract cleanly and strip path prefixes."""
+        db = _make_db_mock()
+        doc = ingestion_service.ingest_file(
+            db=db,
+            file_data=b"Alex Rivera\nBuilt Python FastAPI microservices.",
+            filename="../../nested/resume.txt",
+            content_type="text/plain",
+            candidate_id=uuid.uuid4(),
+        )
+        assert doc.filename == "resume.txt"
+        assert "Built Python FastAPI microservices." in doc.extracted_text
 
     def test_empty_extraction_422(self) -> None:
         """File that produces no usable text raises EmptyExtractionError (422)."""

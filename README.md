@@ -12,13 +12,24 @@
 
 ## Key Capabilities
 
-- **Multi-Format Resume Ingestion**: Extracts text and character spans from `.pdf` (PyMuPDF + `pytesseract` OCR fallback), `.docx` (`python-docx`), and plain text (`1–50,000` chars) with strict validation (`413` size limit, `415` MIME check, `422` extraction guards).
-- **Traceable Evidence Bank & Actionable Review UI**: Extracts verifiable candidate claims (skills, roles, certifications, achievements) via spaCy NER + boundary-safe keyword matching, pairing every claim with contextual guidance explaining *how to verify* or why to mark it Supported / Unsupported, plus a one-click bulk verification menu (`Support All` / `Partially Support All` / `Unsupport All` / `Reset All`).
-- **Diagnostic Simulated ATS Scoring**: Combines composite/multi-word Jaccard skill overlap (`C++`, `C#`, `CI/CD`, `Node.js`, `Machine Learning`, etc.) with Sentence-BERT (`all-MiniLM-L6-v2`) cosine similarity using configurable weights and pass thresholds, returning matched/missing JD keyword lists and a natural-language diagnostic summary.
-- **Minimal-Cost Counterfactual Recourse & Optimizer**: Generates grounded edit candidates across 6 strategies (`normalize_terminology`, `rephrase`, `surface_qualification`, `reorder`, `reorganize_sections`, `remove_redundancy`) and runs `BoundedSubsetSearch` with minimality pruning over a 4-term edit cost objective (Levenshtein distance, changed statements, semantic drift, moved sections) under strict structural and fabrication invariants.
-- **4-Step NLI Verification Pipeline**: Verifies every proposed edit via (1) canonical-aware source-span grounding, (2) spaCy NER unverified-entity detection, (3) batched Cross-Encoder NLI entailment scoring, and (4) deterministic priority decision rules (`Supported`, `Partially Supported`, `Needs Confirmation`, `Unsupported`).
-- **Comparative Research & Export Suite**: Renders clean side-by-side diffs (`diff-match-patch`), exports immutable `.txt` and `reportlab` `.pdf` resume versions, automatically backfills `original_resume` and `generic_llm` comparison baselines, and tracks experiment runs across an interactive Recharts Research Dashboard and CLI (`research_cli.py`).
-- **Dynamic Sample Preset Generator**: Built-in `New Sample Data` / `Old Sample` history switcher in the UI generates realistic resume–JD benchmarks across multiple engineering tracks while preserving the previous sample for side-by-side re-testing.
+- **Multi-Format Resume Ingestion**: Extracts text and character spans from `.pdf` (PyMuPDF + `pytesseract` OCR fallback), `.docx` (`python-docx`), `.txt` plain text uploads, and manual entry (`1–50,000` chars) with sanitized filenames and strict validation (`413` size limit, `415` MIME check, `422` extraction guards).
+- **Traceable Evidence Bank & Actionable Review UI**: Extracts verifiable candidate claims via spaCy NER + boundary-safe matching, pairing each claim with actionable review guidance and bulk verification controls.
+- **Diagnostic Simulated ATS Scoring (Hybrid + Chunked SBERT)**: Combines composite/multi-word Jaccard skill overlap (`C`, `C++`, `C#`, `CI/CD`, `Node.js`, `REST API`, `Data Science`, `Power BI`, etc.) with chunked `all-MiniLM-L6-v2` Sentence-BERT cosine similarity across long documents so late resume sections are never lost to truncation, returning clear HTTP `502` failures instead of silent formula downgrades.
+- **Minimal-Cost Counterfactual Recourse & Isolated Optimizer**: Generates grounded edit candidates across 6 strategies inside isolated `RecourseRun` database transactions (`0002` migration), running `BoundedSubsetSearch` over a 4-term composite edit cost while enforcing strict all-fact evidence grounding, phone + email + section preservation, and duplicate-heading prevention.
+- **4-Step Source/NER/NLI Verification & Strict Acceptance Policy**: Verifies edits via (1) candidate-owned immutable `ResumeDocument` source-span provenance, (2) labeled spaCy NER + numeric metric/year/team-size/certification detection, (3) compound-claim batched Cross-Encoder NLI (`cross-encoder/nli-MiniLM2-L6-H768`) with explicit model-unavailability reporting, and (4) non-overriding advisory checks. Strict backend acceptance rejects `Unsupported`, unresolved `Needs Confirmation`, empty, duplicate, and cross-run/cross-version IDs.
+- **Genuine Optional OpenAI Integration & Local AI Mode**: Runs **100% locally without any paid API key** (`LLM_ENABLED=false`). When configured later in `.env` (`LLM_ENABLED=true`, `OPENAI_API_KEY`), enables genuine OpenAI `generic_llm` baseline comparisons (strictly separated from `heuristic_baseline`), truth-constrained wording refinement (`POST /api/recourse/refine-wording`), personalized explanations, and advisory notes—with PII redaction and prompt-injection delimiters.
+- **Comparative Research & Export Suite**: Renders inline `diff-match-patch` comparisons, exports UTF-8 `.txt` and Unicode-safe multi-page `reportlab` `.pdf` resume versions after atomic ATS recalculation, tracks token/cost/duration telemetry on persisted `ExperimentRun` records, and visualizes all 4 methods (`original_resume`, `heuristic_baseline`, `generic_llm`, `proposed`) cleanly in the Recharts Research Dashboard and CLI (`research_cli.py`).
+- **Dynamic Sample Preset Generator**: Built-in `New Sample Data` / `Old Sample` history switcher generates realistic resume–JD benchmarks while preserving previous samples for side-by-side re-testing.
+
+---
+
+## Detailed Documentation
+
+- [**ARCHITECTURE.md**](ARCHITECTURE.md) — End-to-end data flow, service boundaries, and system invariants
+- [**API_REFERENCE.md**](API_REFERENCE.md) — REST endpoints, envelopes, and error codes
+- [**SETUP.md**](SETUP.md) — Windows (`setup_windows.ps1`) and Linux setup, migrations, and dev commands
+- [**LLM_INTEGRATION.md**](LLM_INTEGRATION.md) — Local AI mode vs. OpenAI-enabled mode, PII redaction, and mocked testing
+- [**RESEARCH_METHODOLOGY.md**](RESEARCH_METHODOLOGY.md) — ATS/cost formulas, baseline definitions, and Research CLI
 
 ---
 
@@ -180,7 +191,9 @@ erDiagram
 Verifiable-Counterfactual-Recourse-for-Resume-ATS-Rejection/
 ├── alembic/
 │   ├── env.py                                 # Alembic runtime environment
-│   └── versions/0001_initial_schema.py        # Initial relational schema migration
+│   └── versions/
+│       ├── 0001_initial_schema.py             # Initial relational schema migration
+│       └── 0002_recourse_runs_and_llm_telemetry.py # RecourseRun isolation + token/cost telemetry
 ├── backend/app/
 │   ├── main.py                                # FastAPI app, CORS & uniform response envelopes
 │   ├── database.py                            # Engine, SessionLocal & get_db dependency
@@ -194,8 +207,9 @@ Verifiable-Counterfactual-Recourse-for-Resume-ATS-Rejection/
 │   │   ├── candidate_fact.py                  # Extracted evidence claims + immutable original text
 │   │   ├── job_description.py                 # Raw job description storage
 │   │   ├── job_requirement.py                 # Extracted skills, importance & spans
-│   │   ├── proposed_edit.py                   # Atomic edits + evidence/requirement junctions
-│   │   └── experiment_run.py                  # Append-only evaluation & baseline runs
+│   │   ├── recourse_run.py                    # Isolated persisted optimization & verification runs
+│   │   ├── proposed_edit.py                   # Atomic edits + run/evidence/requirement links
+│   │   └── experiment_run.py                  # Append-only evaluation & LLM/baseline telemetry runs
 │   ├── schemas/                               # Pydantic v2 validation & API response models
 │   │   ├── ingestion.py
 │   │   ├── evidence.py
@@ -211,19 +225,21 @@ Verifiable-Counterfactual-Recourse-for-Resume-ATS-Rejection/
 │   │   ├── recourse.py
 │   │   └── experiments.py
 │   └── services/                              # Core business logic & ML/NLP engines
-│       ├── ml_models.py                       # Lazy registries & thread-safe LRU caches
-│       ├── ingestion_service.py               # PDF/OCR, DOCX & manual text ingestion
+│       ├── ml_models.py                       # Lazy registries, chunked SBERT encoder & NLI batching
+│       ├── llm_service.py                     # Optional OpenAI SDK provider, PII scrubbing & prompts
+│       ├── ingestion_service.py               # PDF/OCR, DOCX, TXT & manual ingestion
 │       ├── evidence_extractor.py              # spaCy NER + skill/fact extraction
 │       ├── evidence_bank.py                   # Candidate evidence CRUD & status updates
 │       ├── jd_analyzer.py                     # Requirement extraction & canonical SKILL_CANON
-│       ├── ats_scorer.py                      # Weighted Skill Overlap + SBERT ATS scorer
+│       ├── ats_scorer.py                      # Weighted Skill Overlap + chunked SBERT ATS scorer
 │       ├── recourse_engine.py                 # 6 truth-constrained edit strategies
-│       ├── optimizer.py                       # BoundedSubsetSearch + minimality pruning
-│       ├── verifier.py                        # 4-step span, NER & batched NLI verifier
-│       ├── explanation_service.py             # Dynamic edit cards & aggregate metrics
-│       ├── export_service.py                  # Revision renderer + .txt / reportlab .pdf export
-│       ├── baseline_service.py                # original_resume & generic_llm baseline simulator
+│       ├── optimizer.py                       # BoundedSubsetSearch + minimality & contact/evidence guards
+│       ├── verifier.py                        # 4-step provenance, NER/metric/date & compound NLI verifier
+│       ├── explanation_service.py             # Dynamic/LLM-enhanced edit cards & confirm/reject state
+│       ├── export_service.py                  # Shared edit renderer + .txt / Unicode-safe .pdf export
+│       ├── baseline_service.py                # original_resume, heuristic_baseline & OpenAI generic_llm
 │       └── experiment_logger.py               # Append-only ExperimentRun logging & reports
+├── setup_windows.ps1                          # One-step Windows PowerShell setup script
 ├── experiments/
 │   ├── config_001.yaml                        # Default equal-weight experiment config
 │   └── config_002.yaml                        # Alternate hyperparameter experiment config
@@ -292,6 +308,15 @@ Interactive Swagger docs are served at `http://127.0.0.1:8000/docs` while runnin
 
 ## Quick Start
 
+### Automated Windows Setup (Local AI Mode default)
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\setup_windows.ps1
+```
+
+See [**SETUP.md**](SETUP.md) for complete step-by-step **Windows** and **Linux** manual setup commands, optional **OpenAI** `.env` activation, and Tesseract OCR setup.
+
 ### 1. Backend Setup
 
 ```bash
@@ -337,12 +362,12 @@ python research_cli.py run \
   --baseline proposed \
   --seed 42
 
-# Run baseline comparisons (original_resume or generic_llm)
+# Run baseline comparisons (original_resume, heuristic_baseline, or OpenAI generic_llm)
 python research_cli.py run \
   --config experiments/config_001.yaml \
   --resume path/to/resume.pdf \
   --jd path/to/jd.txt \
-  --baseline generic_llm
+  --baseline heuristic_baseline
 
 # Compare logged runs into a summary JSON report
 python research_cli.py compare \
@@ -360,10 +385,10 @@ pytest tests/ --cov=backend --cov-report=term-missing
 
 # Backend lint & strict type checks
 ruff check backend/ tests/ research_cli.py alembic/
-mypy backend/ tests/ research_cli.py alembic/env.py alembic/versions/0001_initial_schema.py
+mypy backend/
 
 # Frontend tests, lint, typecheck & production build (from /frontend)
-npx vitest run
+npm test
 npm run lint
 npx tsc -b --noEmit
 npm run build
@@ -371,6 +396,9 @@ npm run build
 
 ---
 
-## Disclaimer
+## Known Limitations & Security Disclosure
 
-This system uses a **simulated** ATS scoring model. Clearing the simulated threshold does **not** guarantee an interview or hiring outcome with any employer; the scorer serves strictly as a reproducible research proxy.
+- **Simulated ATS Proxy**: Scores combine Jaccard keyword overlap and SBERT semantic similarity and do not represent proprietary employer hiring algorithms or guarantee interview outcomes.
+- **No Built-In Multi-Tenant Auth**: The current prototype uses client-generated `candidate_id` UUIDs rather than full login/RBAC authentication and assumes single-user local or research deployment. Do not expose unauthenticated on the public internet without adding auth/TLS/rate-limiting middleware.
+- **Bounded Search Scope**: `BoundedSubsetSearch` enforces `max_subset_size` and evaluation budgets (`max_sbert_evals`) for interactive responsiveness and therefore reports `is_globally_optimal=false` whenever pruning or greedy fallback applies.
+- **Disclaimer**: This system is a research prototype. Clearing the simulated ATS threshold does **not** guarantee an interview or hiring outcome with any employer.

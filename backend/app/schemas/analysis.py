@@ -88,6 +88,13 @@ class VerificationReportResponse(BaseModel):
     assigned_status: str
     entailment_score: float
     rationale: str
+    new_entities: list[str] = Field(default_factory=list)
+    source_grounding: str = "unchecked"
+    model_available: bool = True
+    model_error: str | None = None
+    advisory_notes: list[str] = Field(default_factory=list)
+
+    model_config = {"protected_namespaces": ()}
 
 
 class VerifyResponse(BaseModel):
@@ -95,6 +102,9 @@ class VerifyResponse(BaseModel):
 
     resume_version_id: uuid.UUID
     verification_reports: list[VerificationReportResponse]
+    reoptimized_edit_ids: list[uuid.UUID] | None = None
+    reoptimization_status: str | None = None
+    reoptimization_detail: str | None = None
 
 
 class ExplanationCardResponse(BaseModel):

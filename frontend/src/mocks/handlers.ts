@@ -240,4 +240,17 @@ export const handlers = [
       },
     })
   }),
+
+  http.get('/api/llm/status', () => {
+    return HttpResponse.json({
+      data: {
+        enabled: false,
+        provider: 'openai',
+        model: 'gpt-4o-mini',
+        available: false,
+        configuration_error: null,
+        disclosure: 'Local AI Mode active: all scoring, verification, optimization, and exports run locally without external APIs.',
+      },
+    })
+  }),
 ]

@@ -39,7 +39,7 @@ export function ATSAnalysisScreen() {
           : generated.partial_result?.edits
       if (editsToVerify && editsToVerify.length > 0) {
         try {
-          const verified = await verifyRecourse(session.resumeVersionId)
+          const verified = await verifyRecourse(session.resumeVersionId, generated.recourse_id)
           if (verified.verification_reports.length > 0) {
             const byId = new Map(verified.verification_reports.map(r => [r.edit_id, r]))
             const enrich = (edit: (typeof editsToVerify)[number]) => {
@@ -53,6 +53,10 @@ export function ATSAnalysisScreen() {
                 can_reject: report.assigned_status === 'Needs Confirmation',
                 entailment_score: report.entailment_score,
                 verification_rationale: report.rationale,
+                new_entities: report.new_entities,
+                model_available: report.model_available,
+                model_error: report.model_error,
+                advisory_notes: report.advisory_notes,
               }
             }
             if (generated.accepted_edits) {

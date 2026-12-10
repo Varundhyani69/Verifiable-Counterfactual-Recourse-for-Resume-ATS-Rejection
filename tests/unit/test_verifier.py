@@ -341,3 +341,88 @@ def test_canonical_alias_expansion_counts_as_span_overlap(
 
     report = verify_edit(edit, [fact])
     assert report.assigned_status == VerificationStatus.SUPPORTED.value
+
+
+
+@patch("backend.app.services.verifier._get_nli")
+@patch("backend.app.services.verifier._get_nlp")
+def test_cross_candidate_source_provenance_rejected(
+    mock_nlp: MagicMock, mock_nli: MagicMock
+) -> None:
+    """Evidence belonging to a different candidate must fail provenance checks."""
+    import numpy as np
+
+    from backend.app.models.resume_document import ResumeDocument
+
+    mock_nlp.return_value = _make_nlp_mock()
+    nli_mock = MagicMock()
+    nli_mock.predict.return_value = np.array([[0.05, 0.90, 0.05]])
+    mock_nli.return_value = nli_mock
+
+    owner_id = uuid.uuid4()
+    other_id = uuid.uuid4()
+    doc_id = uuid.uuid4()
+    doc = MagicMock(spec=ResumeDocument)
+    doc.id = doc_id
+    doc.candidate_id = other_id
+    doc.extracted_text = "Python developer"
+
+    fact = _make_fact(
+        "Python developer",
+        source_span={"start": 0, "end": 16},
+    )
+    fact.candidate_id = other_id
+    fact.source_document_id = doc_id
+    edit = _make_edit(
+        original_text="Python",
+        proposed_text="Python developer",
+        evidence_facts=[fact],
+    )
+    report = verify_edit(
+        edit,
+        [fact],
+        _source_docs_by_id={doc_id: doc},
+        _expected_candidate_id=owner_id,
+    )
+    assert "cross_candidate_mismatch" in report.source_grounding
+    assert report.assigned_status != VerificationStatus.SUPPORTED.value
+
+
+@patch("backend.app.services.verifier._get_nli")
+@patch("backend.app.services.verifier._get_nlp")
+def test_new_metric_or_year_range_flags_unsupported(
+    mock_nlp: MagicMock, mock_nli: MagicMock
+) -> None:
+    """Invented percentage gains or date ranges without evidence trigger Unsupported."""
+    import numpy as np
+
+    mock_nlp.return_value = _make_nlp_mock()
+    nli_mock = MagicMock()
+    nli_mock.predict.return_value = np.array([[0.05, 0.90, 0.05]])
+    mock_nli.return_value = nli_mock
+
+    fact = _make_fact("Built FastAPI backend services")
+    edit = _make_edit(
+        original_text="Built FastAPI backend services",
+        proposed_text="Built FastAPI backend services reducing latency by 45% across 12 engineers",
+        evidence_facts=[fact],
+    )
+    report = verify_edit(edit, [fact])
+    assert report.assigned_status == VerificationStatus.UNSUPPORTED.value
+    assert any("45%" in e or "12 engineers" in e for e in report.new_entities)
+
+
+@patch("backend.app.services.verifier._get_nli", side_effect=RuntimeError("NLI offline"))
+@patch("backend.app.services.verifier._get_nlp")
+def test_nli_unavailability_reported_distinct_from_zero_entailment(
+    mock_nlp: MagicMock, mock_nli: MagicMock
+) -> None:
+    """NLI model failure must surface model_available=False and avoid false Supported."""
+    mock_nlp.return_value = _make_nlp_mock()
+    fact = _make_fact("Python developer")
+    edit = _make_edit(proposed_text="Python developer", evidence_facts=[fact])
+    report = verify_edit(edit, [fact])
+    assert report.model_available is False
+    assert report.model_error is not None
+    assert "NLI offline" in report.model_error
+    assert report.assigned_status == VerificationStatus.NEEDS_CONFIRMATION.value

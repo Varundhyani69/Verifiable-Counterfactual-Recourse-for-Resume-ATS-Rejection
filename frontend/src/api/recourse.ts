@@ -31,8 +31,25 @@ export async function generateRecourse(
   })
 }
 
-export async function verifyRecourse(resumeVersionId: string): Promise<VerifyResponse> {
-  return apiRequest<VerifyResponse>(`/api/recourse/${resumeVersionId}/verify`, {
+export interface LlmStatusResponse {
+  enabled: boolean
+  provider: string
+  model: string | null
+  available: boolean
+  configuration_error: string | null
+  disclosure: string
+}
+
+export async function fetchLlmStatus(): Promise<LlmStatusResponse> {
+  return apiRequest<LlmStatusResponse>('/api/llm/status')
+}
+
+export async function verifyRecourse(
+  resumeVersionId: string,
+  recourseRunId?: string,
+): Promise<VerifyResponse> {
+  const query = recourseRunId ? `?recourse_run_id=${encodeURIComponent(recourseRunId)}` : ''
+  return apiRequest<VerifyResponse>(`/api/recourse/${resumeVersionId}/verify${query}`, {
     method: 'POST',
   })
 }
@@ -54,11 +71,15 @@ export async function acceptRecourse(
   threshold = 0.5,
   skillOverlapWeight = 0.5,
   sbertWeight = 0.5,
+  recourseRunId?: string,
+  allowPartiallySupported = false,
 ): Promise<RecourseAcceptResponse> {
   return apiRequest<RecourseAcceptResponse>(`/api/recourse/${resumeVersionId}/accept`, {
     method: 'POST',
     body: JSON.stringify({
       edit_ids: editIds,
+      recourse_run_id: recourseRunId ?? null,
+      allow_partially_supported: allowPartiallySupported,
       job_description_id: jobDescriptionId ?? null,
       threshold,
       skill_overlap_weight: skillOverlapWeight,

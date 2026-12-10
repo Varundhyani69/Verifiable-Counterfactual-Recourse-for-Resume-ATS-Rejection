@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -42,12 +44,23 @@ MAX_MANUAL_CHARS: int = int(os.environ.get("MAX_MANUAL_CHARS", "50000"))
 _ALLOWED_CONTENT_TYPES: set[str] = {
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "text/plain",
 }
 
 _EXTENSION_MAP: dict[str, DocumentType] = {
     ".pdf": DocumentType.PDF,
     ".docx": DocumentType.DOCX,
+    ".txt": DocumentType.MANUAL,
 }
+
+_SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _sanitize_filename(filename: str) -> str:
+    """Strip path components and unsafe characters from an uploaded filename."""
+    base = Path(filename or "upload").name
+    cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
+    return cleaned[:120] or "upload"
 
 
 # ── PDF extraction ────────────────────────────────────────────────────────────
@@ -195,20 +208,32 @@ def ingest_file(
         raise FileTooLargeError(MAX_FILE_SIZE_MB)
 
     # ── MIME / extension check ────────────────────────────────────────────
-    ext = _get_extension(filename)
+    safe_name = _sanitize_filename(filename)
+    ext = _get_extension(safe_name)
     doc_type = _EXTENSION_MAP.get(ext)
     if doc_type is None and content_type not in _ALLOWED_CONTENT_TYPES:
         raise UnsupportedFileTypeError()
     if doc_type is None:
-        doc_type = (
-            DocumentType.PDF if content_type == "application/pdf" else DocumentType.DOCX
-        )
+        if content_type == "application/pdf":
+            doc_type = DocumentType.PDF
+        elif content_type == "text/plain":
+            doc_type = DocumentType.MANUAL
+        else:
+            doc_type = DocumentType.DOCX
 
     # ── Extract ───────────────────────────────────────────────────────────
     if doc_type == DocumentType.PDF:
         extracted_text, source_spans = _extract_pdf(file_data)
-    else:
+    elif doc_type == DocumentType.DOCX:
         extracted_text, source_spans = _extract_docx(file_data)
+    else:
+        try:
+            extracted_text = file_data.decode("utf-8")
+        except UnicodeDecodeError:
+            extracted_text = file_data.decode("latin-1", errors="replace")
+        if len(extracted_text) > MAX_MANUAL_CHARS:
+            raise TextTooLongError("Resume text", MAX_MANUAL_CHARS)
+        source_spans = [{"start": 0, "end": len(extracted_text), "text": extracted_text}]
 
     # ── Empty check ───────────────────────────────────────────────────────
     if not extracted_text.strip():
@@ -217,7 +242,7 @@ def ingest_file(
     # ── Persist ───────────────────────────────────────────────────────────
     resume_doc = ResumeDocument(
         candidate_id=candidate_id,
-        filename=filename,
+        filename=safe_name,
         document_type=doc_type,
         extracted_text=extracted_text,
         source_spans=source_spans,

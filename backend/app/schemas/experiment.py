@@ -43,6 +43,10 @@ class ExperimentRunCreate(BaseModel):
     total_edit_cost: float
     grounding_metrics: GroundingMetrics
     random_seed: int | None = None
+    token_usage: dict[str, int] | None = None
+    estimated_cost_usd: float | None = None
+    duration_ms: float | None = None
+    status: str = "completed"
     edit_ids: list[uuid.UUID] = Field(
         default_factory=list,
         description="All ProposedEdit IDs generated during this session (including rejected)",
@@ -51,7 +55,7 @@ class ExperimentRunCreate(BaseModel):
     @field_validator("baseline_method")
     @classmethod
     def validate_baseline_method(cls, v: str) -> str:
-        allowed = {"original_resume", "generic_llm", "proposed"}
+        allowed = {"original_resume", "heuristic_baseline", "generic_llm", "proposed"}
         if v not in allowed:
             raise ValueError(
                 f"'{v}' is not a valid baseline_method. "
@@ -71,9 +75,14 @@ class ExperimentRunSummary(BaseModel):
     decision_flipped: bool
     total_edit_cost: float
     grounding_metrics: dict[str, float]
+    model_configuration: dict[str, Any] | None = None
+    token_usage: dict[str, int] | None = None
+    estimated_cost_usd: float | None = None
+    duration_ms: float | None = None
+    status: str = "completed"
     created_at: datetime
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "protected_namespaces": ()}
 
 
 class ExperimentRunResponse(BaseModel):
@@ -91,6 +100,10 @@ class ExperimentRunResponse(BaseModel):
     total_edit_cost: float
     grounding_metrics: dict[str, float]
     random_seed: int | None
+    token_usage: dict[str, int] | None = None
+    estimated_cost_usd: float | None = None
+    duration_ms: float | None = None
+    status: str = "completed"
     created_at: datetime
 
     model_config = {"from_attributes": True, "protected_namespaces": ()}
@@ -131,3 +144,4 @@ class RunBaselinesRequest(BaseModel):
     resume_id: uuid.UUID | None = None
     job_description_id: uuid.UUID | None = None
     threshold: float | None = Field(default=None, ge=0.0, le=1.0)
+    include_llm: bool = False

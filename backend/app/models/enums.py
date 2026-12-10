@@ -92,5 +92,6 @@ class BaselineMethod(str, enum.Enum):
     """Which evaluation method was used for an ExperimentRun."""
 
     ORIGINAL_RESUME = "original_resume"
+    HEURISTIC_BASELINE = "heuristic_baseline"
     GENERIC_LLM = "generic_llm"
     PROPOSED = "proposed"

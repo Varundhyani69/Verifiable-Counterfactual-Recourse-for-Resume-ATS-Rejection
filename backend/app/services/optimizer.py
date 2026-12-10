@@ -38,6 +38,7 @@ Requirements: 6.1–6.7
 
 from __future__ import annotations
 
+import math
 import re
 from itertools import combinations
 from typing import Any
@@ -54,6 +55,12 @@ from backend.app.schemas.recourse import OptimizationConfig
 
 # Maximum subset size to enumerate (performance guard for large edit sets)
 MAX_SUBSET_SIZE = 10
+
+# Edit types that alter only layout/ordering rather than introducing factual claims
+_FORMATTING_ONLY_EDIT_TYPES = {
+    EditType.REORDER,
+    EditType.REORGANIZE_SECTIONS,
+}
 
 # Words that signal section headings
 _SECTION_SIGNALS = {
@@ -97,6 +104,10 @@ class OptimizationResult:
         projected_decision: str,  # "pass" | "fail"
         constraints_violated: list[str] | None = None,
         partial_result: PartialResult | None = None,
+        search_evaluations: int = 0,
+        search_budget: int = 0,
+        is_globally_optimal: bool = False,
+        scoring_mode: str = "hybrid_ats",
     ) -> None:
         self.status = status
         self.accepted_edits = accepted_edits
@@ -105,6 +116,10 @@ class OptimizationResult:
         self.projected_decision = projected_decision
         self.constraints_violated = constraints_violated
         self.partial_result = partial_result
+        self.search_evaluations = search_evaluations
+        self.search_budget = search_budget
+        self.is_globally_optimal = is_globally_optimal
+        self.scoring_mode = scoring_mode
 
 
 # ── Helper: extract section headings ─────────────────────────────────────────
@@ -119,7 +134,23 @@ def _extract_section_headings(text: str) -> set[str]:
     return headings
 
 
+def _count_heading_occurrences(text: str) -> dict[str, int]:
+    """Count occurrences of each detected section heading line."""
+    counts: dict[str, int] = {}
+    for line in text.split("\n"):
+        stripped = line.strip().lower()
+        if any(sig in stripped for sig in _SECTION_SIGNALS) and len(stripped) < 50:
+            counts[stripped] = counts.get(stripped, 0) + 1
+    return counts
+
+
 # ── Helper: extract contact block ────────────────────────────────────────────
+
+def _normalize_phone(raw: str) -> str:
+    """Normalize a phone string to digits for invariant comparison."""
+    digits = re.sub(r"\D", "", raw)
+    return digits[-10:] if len(digits) > 10 else digits
+
 
 def _extract_contact_block(text: str) -> dict[str, str]:
     """Extract email and phone from the first 500 characters of text."""
@@ -130,6 +161,23 @@ def _extract_contact_block(text: str) -> dict[str, str]:
         "email": emails[0].lower() if emails else "",
         "phone": phones[0].strip() if phones else "",
     }
+
+
+def _passes_evidence_policy(edit: ProposedEdit) -> bool:
+    """
+    Enforce strict factual grounding requirements on candidate edits.
+
+    - Formatting-only edits (REORDER / REORGANIZE_SECTIONS) do not require
+      linked evidence facts, though if facts are linked none may be UNSUPPORTED.
+    - All factual edits MUST have at least one linked evidence fact, and
+      EVERY linked fact must be non-UNSUPPORTED.
+    """
+    facts = list(edit.evidence_facts or [])
+    if edit.edit_type in _FORMATTING_ONLY_EDIT_TYPES:
+        return all(f.verification_status != VerificationStatus.UNSUPPORTED for f in facts)
+    if not facts:
+        return False
+    return all(f.verification_status != VerificationStatus.UNSUPPORTED for f in facts)
 
 
 # ── Helper: apply edits to resume text ───────────────────────────────────────
@@ -184,39 +232,40 @@ def _score_candidate(
     score_cache: dict[str, float],
     skill_overlap_weight: float = 0.5,
     sbert_weight: float = 0.5,
-) -> float:
+) -> tuple[float, str]:
     """
-    Evaluate revised resume against the ATS model.
+    Evaluate revised resume against the ATS model and return `(score, scoring_mode)`.
 
     Uses full `ats_scorer.score` (skill overlap + SBERT cosine) when *jd_text*
     is available and `_simple_score` has not been monkeypatched by tests.
+    Never silently falls back to skill-only scoring if full ATS scoring fails.
     """
-    if resume_text in score_cache:
-        return score_cache[resume_text]
-
     if jd_text is not None and _simple_score is _ORIGINAL_SIMPLE_SCORE:
-        try:
-            from backend.app.services.ats_scorer import ScoringConfig
-            from backend.app.services.ats_scorer import score as ats_score
+        if resume_text in score_cache:
+            return score_cache[resume_text], "hybrid_ats"
 
-            res = ats_score(
-                resume_text,
-                jd_text,
-                ScoringConfig(
-                    skill_overlap_weight=skill_overlap_weight,
-                    sbert_weight=sbert_weight,
-                    threshold=threshold,
-                    sbert_model_name="all-MiniLM-L6-v2",
-                ),
-            )
-            score_cache[resume_text] = res.total_score
-            return res.total_score
-        except Exception:
-            pass
+        from backend.app.services.ats_scorer import ScoringConfig
+        from backend.app.services.ats_scorer import score as ats_score
+
+        res = ats_score(
+            resume_text,
+            jd_text,
+            ScoringConfig(
+                skill_overlap_weight=skill_overlap_weight,
+                sbert_weight=sbert_weight,
+                threshold=threshold,
+                sbert_model_name="all-MiniLM-L6-v2",
+            ),
+        )
+        score_cache[resume_text] = res.total_score
+        return res.total_score, "hybrid_ats"
+
+    if resume_text in score_cache:
+        return score_cache[resume_text], "skill_only_fallback"
 
     val = _simple_score(resume_text, jd_requirement_skills)
     score_cache[resume_text] = val
-    return val
+    return val, "skill_only_fallback"
 
 
 # ── Helper: structural constraint check ──────────────────────────────────────
@@ -236,16 +285,25 @@ def _check_structural_constraints(
     """
     violated: list[str] = []
 
-    # (a) All named sections preserved
-    orig_sections = _extract_section_headings(original_text)
-    rev_sections = _extract_section_headings(revised_text)
-    if orig_sections and not orig_sections.issubset(rev_sections):
+    # (a) All named sections preserved and no newly duplicated section headings
+    orig_counts = _count_heading_occurrences(original_text)
+    rev_counts = _count_heading_occurrences(revised_text)
+    orig_sections = set(orig_counts.keys())
+    rev_sections = set(rev_counts.keys())
+    if orig_sections and not orig_sections.issubset(rev_sections) or any(
+        rev_counts.get(h, 0) > max(1, orig_counts.get(h, 0))
+        for h in rev_counts
+    ):
         violated.append("section_preservation")
 
-    # (b) Contact block unchanged
+    # (b) Contact block (email + phone) unchanged
     orig_contact = _extract_contact_block(original_text)
     rev_contact = _extract_contact_block(revised_text)
-    if orig_contact["email"] and orig_contact["email"] != rev_contact["email"]:
+    if orig_contact["email"] and orig_contact["email"] != rev_contact["email"] or (
+        orig_contact["phone"]
+        and _normalize_phone(orig_contact["phone"])
+        != _normalize_phone(rev_contact["phone"])
+    ):
         violated.append("contact_block")
 
     # (c) Every CandidateFact represented in revised text
@@ -330,17 +388,22 @@ def compute_edit_cost(
     lev_dist = _levenshtein(orig, prop)
     norm_lev = min(1.0, lev_dist / max_len)
 
-    # Sub-component 2: Changed statements ratio
+    # Sub-component 2: Changed statements ratio (splits on sentences and bullet lines)
     total_stmts = max(
-        len([s for s in original_resume.split(".") if s.strip()]), 1
+        len([s for s in re.split(r"[.!?\n]+", original_resume) if s.strip()]), 1
     )
-    # Count statements that changed (simplified: 1 changed statement per edit)
-    changed_stmts_ratio = min(1.0, 1.0 / total_stmts)
+    changed_count = max(
+        1,
+        len([s for s in re.split(r"[.!?\n]+", prop or orig) if s.strip()]),
+    )
+    changed_stmts_ratio = min(1.0, changed_count / total_stmts)
 
     # Sub-component 3: Semantic change (1 - SBERT cosine)
     try:
         similarity = _sbert_cosine(orig, prop) if orig and prop else 1.0
     except Exception:
+        similarity = 0.5
+    if not math.isfinite(similarity):
         similarity = 0.5
     semantic_change = max(0.0, min(1.0, 1.0 - similarity))
 
@@ -365,6 +428,8 @@ def compute_edit_cost(
         + config.semantic_change_weight * semantic_change
         + config.moved_sections_weight * moved_sections_ratio
     )
+    if not math.isfinite(cost):
+        return 1.0
     return min(1.0, max(0.0, cost))
 
 
@@ -400,7 +465,7 @@ def optimize(
     base_text = resume_version.content
     skill_w = config.skill_overlap_weight
     sbert_w = config.sbert_weight
-    baseline_score = _score_candidate(
+    baseline_score, scoring_mode = _score_candidate(
         base_text,
         dedup_skills,
         jd_text,
@@ -427,18 +492,18 @@ def optimize(
     best_feasible_score: float = 0.0
     all_constraints_violated: set[str] = set()
 
-    max_size = min(len(sorted_edits), MAX_SUBSET_SIZE)
-    max_sbert_evals = 64
+    max_size = min(len(sorted_edits), getattr(config, "max_subset_size", MAX_SUBSET_SIZE))
+    max_sbert_evals = getattr(config, "max_sbert_evals", 64)
+    budget_exhausted = False
 
     # ── Enumerate subsets smallest-first ──────────────────────────────────
     for size in range(1, max_size + 1):
         if best_feasible_edits is not None:
-            # Already found a feasible solution — only check if a smaller-cost
-            # subset of this size might be better
             break
 
         for subset in combinations(sorted_edits, size):
             if len(score_cache) >= max_sbert_evals and jd_text is not None:
+                budget_exhausted = True
                 break
             subset_list = list(subset)
             total_cost = sum(e.edit_cost for e in subset_list)
@@ -447,22 +512,14 @@ def optimize(
             if best_feasible_edits is not None and total_cost >= best_feasible_cost:
                 continue
 
-            # Apply edits
-            revised_text = _apply_edits(base_text, subset_list)
-
-            # Check fabrication — NEVER relaxed
-            # All facts referenced by any edit must still exist in evidence
-            all_facts_supported = all(
-                any(
-                    f.verification_status != VerificationStatus.UNSUPPORTED
-                    for f in edit.evidence_facts
-                )
-                for edit in subset_list
-                if edit.evidence_facts
-            )
+            # Check strict evidence grounding BEFORE scoring — NEVER relaxed
+            all_facts_supported = all(_passes_evidence_policy(e) for e in subset_list)
             if not all_facts_supported:
                 all_constraints_violated.add("fabrication")
                 continue
+
+            # Apply edits via shared renderer
+            revised_text = _apply_edits(base_text, subset_list)
 
             # Check structural constraints
             violated = _check_structural_constraints(
@@ -470,8 +527,7 @@ def optimize(
             )
             if violated:
                 all_constraints_violated.update(violated)
-                # Track partial if score improved
-                projected = _score_candidate(
+                projected, _ = _score_candidate(
                     revised_text,
                     dedup_skills,
                     jd_text,
@@ -487,7 +543,7 @@ def optimize(
                 continue
 
             # Score the revised resume
-            projected_score = _score_candidate(
+            projected_score, _ = _score_candidate(
                 revised_text,
                 dedup_skills,
                 jd_text,
@@ -515,6 +571,7 @@ def optimize(
                 all_constraints_violated.add("threshold")
 
     # ── Greedy cumulative fallback for multi-edit synergy ─────────────────
+    used_greedy = False
     if best_feasible_edits is None and sorted_edits:
         greedy_edits = list(best_partial_edits)
         greedy_score = best_partial_score
@@ -522,16 +579,13 @@ def optimize(
         for edit in sorted_edits:
             if any(e is edit for e in greedy_edits):
                 continue
-            if edit.evidence_facts and not any(
-                f.verification_status != VerificationStatus.UNSUPPORTED
-                for f in edit.evidence_facts
-            ):
+            if not _passes_evidence_policy(edit):
                 continue
             trial_edits = [*greedy_edits, edit]
             trial_text = _apply_edits(base_text, trial_edits)
             if _check_structural_constraints(base_text, trial_text, usable_facts):
                 continue
-            trial_score = _score_candidate(
+            trial_score, _ = _score_candidate(
                 trial_text,
                 dedup_skills,
                 jd_text,
@@ -540,6 +594,7 @@ def optimize(
                 skill_overlap_weight=skill_w,
                 sbert_weight=sbert_w,
             )
+            used_greedy = True
             if trial_score > greedy_score + 1e-6:
                 greedy_edits = trial_edits
                 greedy_score = trial_score
@@ -567,7 +622,7 @@ def optimize(
         )
         best_feasible_cost = sum(e.edit_cost for e in best_feasible_edits)
         revised_text = _apply_edits(base_text, best_feasible_edits)
-        best_feasible_score = _score_candidate(
+        best_feasible_score, _ = _score_candidate(
             revised_text,
             dedup_skills,
             jd_text,
@@ -577,8 +632,18 @@ def optimize(
             sbert_weight=sbert_w,
         )
 
-    # ── Persist updated edit costs ─────────────────────────────────────────
-    db.commit()
+    # Flush updated edit costs within caller's transaction boundary
+    db.flush()
+
+    search_evals = len(score_cache)
+    # Bounded cardinality-first search does not prove global cost optimality unless
+    # the entire power set fits inside max_size == 1 (or single-edit exact winner).
+    is_optimal = (
+        not budget_exhausted
+        and not used_greedy
+        and len(sorted_edits) <= 1
+        and best_feasible_edits is not None
+    )
 
     # ── Build result ───────────────────────────────────────────────────────
     if best_feasible_edits is not None:
@@ -589,6 +654,10 @@ def optimize(
             total_edit_cost=best_feasible_cost,
             projected_score=best_feasible_score,
             projected_decision=decision,
+            search_evaluations=search_evals,
+            search_budget=max_sbert_evals,
+            is_globally_optimal=is_optimal,
+            scoring_mode=scoring_mode,
         )
 
     # Infeasible
@@ -609,6 +678,10 @@ def optimize(
         projected_decision="fail",
         constraints_violated=constraints_list,
         partial_result=partial,
+        search_evaluations=search_evals,
+        search_budget=max_sbert_evals,
+        is_globally_optimal=False,
+        scoring_mode=scoring_mode,
     )
 
 
@@ -636,7 +709,7 @@ def _apply_minimality(
         if not candidate:
             break
         revised = _apply_edits(base_text, candidate)
-        score = _score_candidate(
+        score, _ = _score_candidate(
             revised,
             jd_skills,
             jd_text,

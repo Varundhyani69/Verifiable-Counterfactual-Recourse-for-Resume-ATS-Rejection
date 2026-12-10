@@ -36,6 +36,7 @@ from backend.app.models.proposed_edit import (  # noqa: F401
     proposed_edit_facts,
     proposed_edit_requirements,
 )
+from backend.app.models.recourse_run import RecourseRun  # noqa: F401
 from backend.app.models.resume_document import ResumeDocument  # noqa: F401
 from backend.app.models.resume_version import ResumeVersion  # noqa: F401
 
@@ -62,6 +63,7 @@ __all__ = [
     "JobRequirement",
     "ResumeVersion",
     "ProposedEdit",
+    "RecourseRun",
     "ExperimentRun",
     # Junction tables
     "proposed_edit_facts",

@@ -35,6 +35,16 @@ export function CounterfactualRecommendationsScreen() {
   const [partialEdits, setPartialEdits] = useState<ExplanationCardResponse[]>(() =>
     rawPartial.map((e, i) => normalizeEdit(e, 'partial', i)),
   )
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
+    const initialList = isInfeasible && rawAccepted.length === 0 ? rawPartial : rawAccepted
+    return new Set(
+      initialList
+        .map((e, i) => normalizeEdit(e, 'edit', i))
+        .filter(e => e.verification_status !== 'Unsupported' && e.verification_status !== 'Needs Confirmation')
+        .map(e => e.edit_id),
+    )
+  })
+  const [allowPartiallySupported, setAllowPartiallySupported] = useState(true)
 
   const threshold = session.scoringConfig?.threshold ?? session.analysisResult?.score_breakdown.threshold ?? 0.5
   const skillOverlapWeight =
@@ -48,41 +58,52 @@ export function CounterfactualRecommendationsScreen() {
   const baseScore = session.analysisResult?.score_breakdown.total_score ?? 0
 
   const activeEdits = isInfeasible && acceptedEdits.length === 0 ? partialEdits : acceptedEdits
+  const selectedEdits = activeEdits.filter(
+    e =>
+      selectedIds.has(e.edit_id) &&
+      e.verification_status !== 'Unsupported' &&
+      e.verification_status !== 'Needs Confirmation',
+  )
+  const hasPartiallySupportedSelected = selectedEdits.some(
+    e => e.verification_status === 'Partially Supported',
+  )
+  const unresolvedCount = activeEdits.filter(
+    e => e.verification_status === 'Needs Confirmation',
+  ).length
 
   const acceptMutation = useMutation({
     mutationFn: async () => {
       if (!session.resumeVersionId) {
-        return null
+        throw new Error('Missing active resume version. Please re-run ATS Analysis.')
       }
-      const editIds = activeEdits
-        .filter(e => e.verification_status !== 'Unsupported')
-        .map(e => e.edit_id)
+      const eligible = selectedEdits.map(e => e.edit_id)
+      if (eligible.length === 0) {
+        throw new Error('Select at least one verified edit before generating a revised resume.')
+      }
       return acceptRecourse(
         session.resumeVersionId,
-        editIds,
+        eligible,
         session.jobDescriptionId,
         threshold,
         skillOverlapWeight,
         sbertWeight,
+        session.recourseId,
+        allowPartiallySupported,
       )
     },
     onSuccess: data => {
-      const appliedEdits = activeEdits.filter(e => e.verification_status !== 'Unsupported')
-      const appliedCost = appliedEdits.reduce((sum, e) => sum + (e.edit_cost ?? 0), 0)
+      const appliedCost = selectedEdits.reduce((sum, e) => sum + (e.edit_cost ?? 0), 0)
       const updatedRecourse = recourseResult
         ? {
             ...recourseResult,
-            accepted_edits: appliedEdits,
+            accepted_edits: selectedEdits,
             total_edit_cost: appliedCost,
           }
         : undefined
       setSession({
-        ...(data ? { acceptedVersion: data } : {}),
+        acceptedVersion: data,
         ...(updatedRecourse ? { recourseResult: updatedRecourse } : {}),
       })
-      navigate('/comparison')
-    },
-    onError: () => {
       navigate('/comparison')
     },
   })
@@ -123,6 +144,11 @@ export function CounterfactualRecommendationsScreen() {
       )
     setAcceptedEdits(updater)
     setPartialEdits(updater)
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      next.add(editId)
+      return next
+    })
   }
 
   function handleReject(editId: string) {
@@ -130,6 +156,23 @@ export function CounterfactualRecommendationsScreen() {
       prev.filter(e => e.edit_id !== editId && e.id !== editId)
     setAcceptedEdits(remover)
     setPartialEdits(remover)
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      next.delete(editId)
+      return next
+    })
+  }
+
+  function handleToggleSelect(editId: string) {
+    setSelectedIds(prev => {
+      const next = new Set(prev)
+      if (next.has(editId)) {
+        next.delete(editId)
+      } else {
+        next.add(editId)
+      }
+      return next
+    })
   }
 
   return (
@@ -149,12 +192,39 @@ export function CounterfactualRecommendationsScreen() {
             type="button"
             className={styles.acceptBtn}
             onClick={() => acceptMutation.mutate()}
-            disabled={acceptMutation.isPending}
+            disabled={acceptMutation.isPending || selectedEdits.length === 0}
           >
-            {acceptMutation.isPending ? 'Generating Resume...' : 'Accept & Generate Resume'}
+            {acceptMutation.isPending
+              ? 'Generating Resume...'
+              : `Accept & Generate Resume (${selectedEdits.length})`}
           </button>
         </div>
       </div>
+
+      {acceptMutation.isError && (
+        <ErrorBanner
+          message={(acceptMutation.error as Error).message}
+          onRetry={() => acceptMutation.mutate()}
+        />
+      )}
+
+      {unresolvedCount > 0 && (
+        <div className={styles.summaryBanner}>
+          {unresolvedCount} edit{unresolvedCount > 1 ? 's' : ''} marked{' '}
+          <strong>Needs Confirmation</strong> must be confirmed or rejected before inclusion.
+        </div>
+      )}
+
+      {hasPartiallySupportedSelected && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem' }}>
+          <input
+            type="checkbox"
+            checked={allowPartiallySupported}
+            onChange={e => setAllowPartiallySupported(e.target.checked)}
+          />
+          Include human-reviewed Partially Supported edits in revised resume
+        </label>
+      )}
 
       {recourseResult.summary && (
         <div className={styles.summaryBanner}>{recourseResult.summary}</div>
@@ -202,6 +272,12 @@ export function CounterfactualRecommendationsScreen() {
               edit={edit}
               onConfirm={handleConfirm}
               onReject={handleReject}
+              selected={selectedIds.has(edit.edit_id)}
+              selectionDisabled={
+                edit.verification_status === 'Unsupported' ||
+                edit.verification_status === 'Needs Confirmation'
+              }
+              onToggleSelect={handleToggleSelect}
             />
           ))}
         </div>
@@ -217,6 +293,12 @@ export function CounterfactualRecommendationsScreen() {
                 edit={edit}
                 onConfirm={handleConfirm}
                 onReject={handleReject}
+                selected={selectedIds.has(edit.edit_id)}
+                selectionDisabled={
+                  edit.verification_status === 'Unsupported' ||
+                  edit.verification_status === 'Needs Confirmation'
+                }
+                onToggleSelect={handleToggleSelect}
               />
             ))}
           </div>

@@ -82,6 +82,10 @@ def create_run(*, db: Session, payload: ExperimentRunCreate) -> ExperimentRun:
         total_edit_cost=payload.total_edit_cost,
         grounding_metrics=payload.grounding_metrics.model_dump(),
         random_seed=payload.random_seed,
+        token_usage=payload.token_usage,
+        estimated_cost_usd=payload.estimated_cost_usd,
+        duration_ms=payload.duration_ms,
+        status=payload.status,
     )
 
     db.add(run)

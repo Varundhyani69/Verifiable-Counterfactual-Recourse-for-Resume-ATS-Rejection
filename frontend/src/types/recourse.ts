@@ -35,6 +35,10 @@ export interface RecourseGenerateResponse {
   detail?: string
   constraints_violated?: string[]
   partial_result?: PartialResult
+  search_evaluations?: number | null
+  search_budget?: number | null
+  is_globally_optimal?: boolean | null
+  scoring_mode?: string | null
 }
 
 export interface ExplanationCardResponse {
@@ -56,6 +60,10 @@ export interface ExplanationCardResponse {
   can_reject?: boolean
   entailment_score?: number
   verification_rationale?: string
+  new_entities?: string[]
+  model_available?: boolean
+  model_error?: string | null
+  advisory_notes?: string[]
 }
 
 export interface AggregateMetricsResponse {
@@ -73,11 +81,19 @@ export interface VerificationReportResponse {
   assigned_status: string
   entailment_score: number
   rationale: string
+  new_entities?: string[]
+  source_grounding?: string
+  model_available?: boolean
+  model_error?: string | null
+  advisory_notes?: string[]
 }
 
 export interface VerifyResponse {
   resume_version_id: string
   verification_reports: VerificationReportResponse[]
+  reoptimized_edit_ids?: string[] | null
+  reoptimization_status?: string | null
+  reoptimization_detail?: string | null
 }
 
 export interface EditStatusUpdateResponse {
@@ -96,4 +112,7 @@ export interface RecourseAcceptResponse {
   score_delta?: number | null
   summary?: string | null
   experiment_run_id?: string | null
+  applied_edit_ids?: string[]
+  skipped_edits?: Array<{ edit_id: string; reason: string }>
+  scoring_mode?: string | null
 }

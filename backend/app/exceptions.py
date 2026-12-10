@@ -58,12 +58,12 @@ class FileTooLargeError(AppError):
 
 
 class UnsupportedFileTypeError(AppError):
-    """Raised when an uploaded file is neither PDF nor DOCX (HTTP 415)."""
+    """Raised when an uploaded file is not PDF, DOCX, or TXT (HTTP 415)."""
 
     def __init__(self) -> None:
         super().__init__(
             code="UNSUPPORTED_FILE_TYPE",
-            message="Only PDF and DOCX files are supported.",
+            message="Only PDF, DOCX, and TXT files are supported.",
             http_status=415,
         )
 
@@ -135,9 +135,9 @@ class ExportFailedError(AppError):
 
 
 class InvalidBaselineMethodError(AppError):
-    """Raised when baseline_method is not one of the three allowed values (HTTP 422)."""
+    """Raised when baseline_method is not one of the allowed values (HTTP 422)."""
 
-    ALLOWED = {"original_resume", "generic_llm", "proposed"}
+    ALLOWED = {"original_resume", "heuristic_baseline", "generic_llm", "proposed"}
 
     def __init__(self, value: str) -> None:
         super().__init__(
@@ -147,4 +147,15 @@ class InvalidBaselineMethodError(AppError):
                 f"Allowed values: {', '.join(sorted(self.ALLOWED))}."
             ),
             http_status=422,
+        )
+
+
+class ScoringError(AppError):
+    """Raised when hybrid ATS scoring cannot complete (HTTP 502)."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(
+            code="SBERT_FAILURE",
+            message=f"ATS scoring failed: {detail}",
+            http_status=502,
         )

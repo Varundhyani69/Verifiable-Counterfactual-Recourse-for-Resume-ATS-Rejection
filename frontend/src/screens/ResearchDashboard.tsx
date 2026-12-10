@@ -20,7 +20,7 @@ import { LoadingSpinner } from '../components/LoadingSpinner'
 import { ErrorBanner } from '../components/ErrorBanner'
 import styles from './ResearchDashboard.module.css'
 
-const METHODS = ['all', 'proposed', 'generic_llm', 'original_resume'] as const
+const METHODS = ['all', 'proposed', 'heuristic_baseline', 'generic_llm', 'original_resume'] as const
 
 export function ResearchDashboard() {
   const queryClient = useQueryClient()
@@ -74,7 +74,7 @@ export function ResearchDashboard() {
     Final: Math.round(r.final_score * 100),
   }))
 
-  const methodComparison = (['proposed', 'generic_llm', 'original_resume'] as const)
+  const methodComparison = (['proposed', 'heuristic_baseline', 'generic_llm', 'original_resume'] as const)
     .map(method => {
       const subset = items.filter(r => r.baseline_method === method)
       if (subset.length === 0) return null
@@ -92,7 +92,7 @@ export function ResearchDashboard() {
 
   function methodBadgeClass(method: string): string {
     if (method === 'proposed') return styles.methodProposed
-    if (method === 'generic_llm') return styles.methodGeneric
+    if (method === 'generic_llm' || method === 'heuristic_baseline') return styles.methodGeneric
     return styles.methodOriginal
   }
 
@@ -270,6 +270,7 @@ export function ResearchDashboard() {
                   <th>Cost</th>
                   <th>Grounding</th>
                   <th>Flipped</th>
+                  <th>Tokens / Cost</th>
                   <th>Created</th>
                   <th>Report</th>
                 </tr>
@@ -283,6 +284,7 @@ export function ResearchDashboard() {
                     (run.grounding_metrics?.evidence_grounding_rate ?? 0) * 100,
                   )
                   const isSelected = selectedRunId === run.id
+                  const totalTokens = run.token_usage?.total_tokens
                   return (
                     <tr key={run.id} className={isSelected ? styles.rowActive : ''}>
                       <td>
@@ -309,6 +311,13 @@ export function ResearchDashboard() {
                         >
                           {run.decision_flipped ? 'Yes' : 'No'}
                         </span>
+                      </td>
+                      <td>
+                        {totalTokens !== undefined
+                          ? `${totalTokens} tok${run.estimated_cost_usd != null ? ` ($${run.estimated_cost_usd.toFixed(4)})` : ''}`
+                          : run.duration_ms != null
+                            ? `${Math.round(run.duration_ms)} ms`
+                            : 'Local'}
                       </td>
                       <td>{new Date(run.created_at).toLocaleString()}</td>
                       <td>

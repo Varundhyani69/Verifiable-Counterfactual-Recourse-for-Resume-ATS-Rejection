@@ -20,6 +20,7 @@ from backend.app.models.mixins import GUID, TimestampMixin, UUIDPrimaryKeyMixin
 if TYPE_CHECKING:
     from backend.app.models.candidate_fact import CandidateFact
     from backend.app.models.job_requirement import JobRequirement
+    from backend.app.models.recourse_run import RecourseRun
     from backend.app.models.resume_version import ResumeVersion
 
 
@@ -78,6 +79,13 @@ class ProposedEdit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         index=True,
         doc="FK → resume_versions(id) (Req 14.3)",
     )
+    recourse_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(),
+        ForeignKey("recourse_runs.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+        doc="FK → recourse_runs(id) isolating runs cleanly",
+    )
     original_text: Mapped[str] = mapped_column(Text, nullable=False)
     proposed_text: Mapped[str] = mapped_column(Text, nullable=False)
     edit_type: Mapped[EditType] = mapped_column(String(30), nullable=False)
@@ -97,6 +105,9 @@ class ProposedEdit(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # Relationships
     resume_version: Mapped[ResumeVersion] = relationship(
         "ResumeVersion", back_populates="proposed_edits"
+    )
+    recourse_run: Mapped[RecourseRun | None] = relationship(
+        "RecourseRun", back_populates="edits"
     )
     evidence_facts: Mapped[list[CandidateFact]] = relationship(
         "CandidateFact", secondary=proposed_edit_facts

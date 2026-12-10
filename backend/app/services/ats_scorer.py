@@ -17,10 +17,13 @@ Requirements: 4.1–4.9
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
+
+logger = logging.getLogger(__name__)
 
 # ── ATS disclosure string (Req 4.9) ──────────────────────────────────────────
 
@@ -40,6 +43,7 @@ def _get_sbert(model_name: str) -> Any:
     try:
         return get_sbert_model(model_name)
     except Exception as exc:  # pragma: no cover
+        logger.warning("SBERT model load failed (%s): %s", model_name, type(exc).__name__)
         raise RuntimeError(
             f"Failed to load SBERT model '{model_name}': {exc}"
         ) from exc
@@ -97,11 +101,16 @@ class ScoreResult(BaseModel):
 _COMPOSITE_TECH_RE = re.compile(
     r"(?<!\w)(?:"
     r"natural language processing|google cloud platform|object-oriented programming|"
-    r"machine learning|deep learning|microsoft azure|spring boot|rest api|"
-    r"c\+\+|c#|ci/cd|node\.js|vue\.js|asp\.net|\.net|scikit-learn"
+    r"machine learning|deep learning|microsoft azure|spring boot|data science|"
+    r"rest apis?|power bi|scikit-learn|node\.js|vue\.js|asp\.net|\.net|ci/cd|"
+    r"c\+\+|c#|(?<![\w.])c(?![\w+#])"
     r")(?!\w)",
     re.IGNORECASE,
 )
+
+_CANONICAL_COMPOSITE_ALIASES: dict[str, str] = {
+    "rest apis": "rest api",
+}
 
 
 def _extract_skill_tokens(text: str) -> set[str]:
@@ -109,9 +118,10 @@ def _extract_skill_tokens(text: str) -> set[str]:
     Return a set of normalised, lower-cased skill/domain tokens from *text*.
 
     Preserves multi-word & composite technical terms (``Machine Learning``,
-    ``C++``, ``C#``, ``CI/CD``, ``Node.js``) and filters out stopwords,
-    pure numbers/years/percentages, and generic job-ad/resume prose filler
-    so Jaccard skill overlap reflects actual technical alignment.
+    ``Data Science``, ``Power BI``, ``C``, ``C++``, ``C#``, ``CI/CD``,
+    ``Node.js``) and filters out stopwords, pure numbers/years/percentages,
+    and generic job-ad/resume prose filler so Jaccard skill overlap reflects
+    actual technical alignment without false equivalences.
     """
     _STOPWORDS = {
         "and", "or", "the", "a", "an", "in", "of", "to", "for", "with",
@@ -143,7 +153,8 @@ def _extract_skill_tokens(text: str) -> set[str]:
     }
     tokens: set[str] = set()
     for match in _COMPOSITE_TECH_RE.finditer(text):
-        tokens.add(re.sub(r"\s+", " ", match.group(0).lower().strip()))
+        norm = re.sub(r"\s+", " ", match.group(0).lower().strip())
+        tokens.add(_CANONICAL_COMPOSITE_ALIASES.get(norm, norm))
     cleaned = _COMPOSITE_TECH_RE.sub(" ", text)
 
     for raw in re.split(r"[\s,;:()\[\]/{}\-+–—]", cleaned):
@@ -207,6 +218,9 @@ def _semantic_similarity(
     try:
         return cosine_similarity_cached(model, resume_text, jd_text)
     except Exception as exc:  # pragma: no cover
+        logger.warning(
+            "SBERT embedding inference failed (%s): %s", model_name, type(exc).__name__
+        )
         raise RuntimeError(
             f"SBERT model failed to produce an embedding: {exc}"
         ) from exc

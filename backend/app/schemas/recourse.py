@@ -33,6 +33,8 @@ class OptimizationConfig(BaseModel):
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     skill_overlap_weight: float = Field(default=0.5, ge=0.0, le=1.0)
     sbert_weight: float = Field(default=0.5, ge=0.0, le=1.0)
+    max_subset_size: int = Field(default=10, ge=1, le=20)
+    max_sbert_evals: int = Field(default=64, ge=1, le=500)
 
     @model_validator(mode="after")
     def weights_must_sum_to_one(self) -> OptimizationConfig:
@@ -45,6 +47,11 @@ class OptimizationConfig(BaseModel):
         if abs(total - 1.0) > 1e-9:
             raise ValueError(
                 f"Optimization weights must sum to 1.0; got {total:.6f}."
+            )
+        score_total = self.skill_overlap_weight + self.sbert_weight
+        if abs(score_total - 1.0) > 1e-9:
+            raise ValueError(
+                f"skill_overlap_weight + sbert_weight must sum to 1.0; got {score_total:.6f}."
             )
         return self
 
@@ -85,10 +92,13 @@ class ProposedEditResponse(BaseModel):
     score_contribution: float
     prose_description: str | None = None
     ats_improvement_reason: str | None = None
+    verification_rationale: str | None = None
+    new_entities: list[str] = Field(default_factory=list)
+    model_available: bool = True
     can_confirm: bool = False
     can_reject: bool = False
 
-    model_config = {"from_attributes": True}
+    model_config = {"from_attributes": True, "protected_namespaces": ()}
 
 
 class PartialResult(BaseModel):
@@ -120,6 +130,12 @@ class RecourseGenerateResponse(BaseModel):
     projected_score: float | None = None
     projected_decision: Literal["pass", "fail"] | None = None
 
+    # Search diagnostics
+    search_evaluations: int | None = None
+    search_budget: int | None = None
+    is_globally_optimal: bool | None = None
+    scoring_mode: str | None = None
+
     # Infeasible fields
     reason: str | None = None
     detail: str | None = None
@@ -131,6 +147,8 @@ class RecourseAcceptRequest(BaseModel):
     """Request body for POST /api/recourse/{resume_version_id}/accept."""
 
     edit_ids: list[uuid.UUID] = Field(default_factory=list)
+    recourse_run_id: uuid.UUID | None = None
+    allow_partially_supported: bool = False
     job_description_id: uuid.UUID | None = None
     threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     skill_overlap_weight: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -159,6 +177,18 @@ class RecourseAcceptResponse(BaseModel):
     score_delta: float | None = None
     summary: str | None = None
     experiment_run_id: uuid.UUID | None = None
+    applied_edit_ids: list[uuid.UUID] = Field(default_factory=list)
+    skipped_edits: list[dict[str, str]] = Field(default_factory=list)
+    scoring_mode: str | None = None
+
+
+class WordingRefineRequest(BaseModel):
+    """Request body for optional OpenAI-assisted wording refinement."""
+
+    resume_version_id: uuid.UUID
+    job_description_id: uuid.UUID
+    selected_text: str | None = None
+    allow_external_transmission: bool = True
 
 
 # ── Internal data-transfer objects ───────────────────────────────────────────

@@ -7,6 +7,9 @@ interface Props {
   edit: ExplanationCardResponse
   onConfirm: (editId: string) => void
   onReject: (editId: string) => void
+  selected?: boolean
+  selectionDisabled?: boolean
+  onToggleSelect?: (editId: string) => void
 }
 
 function statusBadgeClass(status: string): string {
@@ -28,7 +31,14 @@ function formatEditType(raw: string): string {
   return labels[raw] ?? raw
 }
 
-export function ExplanationCard({ edit, onConfirm, onReject }: Props) {
+export function ExplanationCard({
+  edit,
+  onConfirm,
+  onReject,
+  selected = true,
+  selectionDisabled = false,
+  onToggleSelect,
+}: Props) {
   const editId = edit.edit_id || (edit as unknown as { id?: string }).id || ''
   const isNeedsConfirmation = edit.verification_status === 'Needs Confirmation'
 
@@ -68,6 +78,20 @@ export function ExplanationCard({ edit, onConfirm, onReject }: Props) {
     >
       <div className={styles.cardHeader}>
         <div className={styles.badgeGroup}>
+          {onToggleSelect && (
+            <input
+              type="checkbox"
+              checked={selected}
+              disabled={selectionDisabled}
+              onChange={() => onToggleSelect(editId)}
+              aria-label={`Select edit ${editId}`}
+              title={
+                selectionDisabled
+                  ? 'Confirm or resolve verification status before selecting'
+                  : 'Include edit in revised resume'
+              }
+            />
+          )}
           <span className={`${styles.badge} ${statusBadgeClass(edit.verification_status)}`}>
             {edit.verification_status}
           </span>
@@ -122,6 +146,15 @@ export function ExplanationCard({ edit, onConfirm, onReject }: Props) {
             ))}
           </ul>
         </div>
+      )}
+
+      {edit.verification_rationale && (
+        <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+          <strong>Verification:</strong> {edit.verification_rationale}
+          {edit.new_entities && edit.new_entities.length > 0 && (
+            <span> · Unseen entities: {edit.new_entities.join(', ')}</span>
+          )}
+        </p>
       )}
 
       {isNeedsConfirmation && (

@@ -31,6 +31,7 @@ dependencies = [
     # Export
     "reportlab==4.1.0",
     # Utilities
+    "openai>=1.30.0",
     "python-multipart==0.0.9",
     "pyyaml==6.0.1",
 ]

@@ -144,3 +144,76 @@ def test_export_failure_raises_export_failed_error() -> None:
 def test_get_version_not_found() -> None:
     with make_session() as db, pytest.raises(ResourceNotFoundError):
         export_service.get_version(db=db, version_id=uuid.uuid4())
+
+
+
+def test_render_report_tracks_skipped_and_unicode_pdf() -> None:
+    """Shared renderer reports skipped edits transparently and PDF normalizes Unicode cleanly."""
+    with make_session() as db:
+        resume = seed_resume(
+            db,
+            text_content=(
+                "Alex Rivera — Principal Engineer\nExperience\n"
+                "• Built Python™ APIs — low latency."
+            ),
+        )
+        rv1 = seed_resume_version(db, resume)
+
+        missing_span_edit = ProposedEdit(
+            id=uuid.uuid4(),
+            resume_version_id=rv1.id,
+            original_text="nonexistent line",
+            proposed_text="updated line",
+            edit_type=EditType.REPHRASE,
+            verification_status=VerificationStatus.SUPPORTED,
+            edit_cost=0.1,
+            score_contribution=0.05,
+        )
+        text, applied_ids, skipped = export_service.render_revised_text_with_report(
+            rv1.content, [missing_span_edit]
+        )
+        assert applied_ids == []
+        assert len(skipped) == 1
+        assert skipped[0]["reason"] == "original_text_not_found"
+
+        pdf_bytes = export_service.export_pdf(rv1)
+        assert pdf_bytes.startswith(b"%PDF")
+
+
+def test_apply_edits_rolls_back_on_ats_rescore_failure() -> None:
+    """Failed ATS rescoring during apply_edits raises ScoringError without persisting v2."""
+    from backend.app.exceptions import ScoringError
+
+    with make_session() as db:
+        resume = seed_resume(db, text_content="Alex Rivera\nSkills\nPython")
+        rv1 = seed_resume_version(db, resume)
+
+        edit = ProposedEdit(
+            id=uuid.uuid4(),
+            resume_version_id=rv1.id,
+            original_text="Python",
+            proposed_text="Python, SQL",
+            edit_type=EditType.REPHRASE,
+            verification_status=VerificationStatus.SUPPORTED,
+            edit_cost=0.1,
+            score_contribution=0.05,
+        )
+        db.add(edit)
+        db.commit()
+
+        with (
+            patch(
+                "backend.app.services.ats_scorer.score",
+                side_effect=RuntimeError("SBERT crashed"),
+            ),
+            pytest.raises(ScoringError),
+        ):
+            export_service.apply_edits(
+                db=db,
+                base_version=rv1,
+                accepted_edits=[edit],
+                jd_text="Need Python and SQL",
+            )
+
+        versions = db.query(ResumeVersion).filter_by(original_resume_id=resume.id).all()
+        assert len(versions) == 1

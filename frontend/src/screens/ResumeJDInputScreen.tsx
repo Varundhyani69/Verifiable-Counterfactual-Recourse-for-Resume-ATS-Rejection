@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { useSession } from '../sessionContext'
 import { uploadResumeFile, submitManualResume } from '../api/resumes'
 import { createJobDescription } from '../api/job_descriptions'
+import { fetchLlmStatus } from '../api/recourse'
 import { LoadingSpinner } from '../components/LoadingSpinner'
 import { ErrorBanner } from '../components/ErrorBanner'
 import {
@@ -48,11 +49,18 @@ export function ResumeJDInputScreen() {
     Math.round((session.scoringConfig?.skillOverlapWeight ?? 0.5) * 100),
   )
 
+  const llmStatusQuery = useQuery({
+    queryKey: ['llm-status'],
+    queryFn: fetchLlmStatus,
+    retry: false,
+    staleTime: 60_000,
+  })
+
   const resumeMutation = useMutation({
     mutationFn: async () => {
       const candidateId = crypto.randomUUID()
       if (mode === 'upload') {
-        if (!selectedFile) throw new Error('Please choose a PDF or DOCX resume file.')
+        if (!selectedFile) throw new Error('Please choose a PDF, DOCX, or TXT resume file.')
         return uploadResumeFile(selectedFile, candidateId)
       } else {
         return submitManualResume(resumeText, candidateId)
@@ -68,10 +76,18 @@ export function ResumeJDInputScreen() {
 
   function acceptFile(file: File | null) {
     setFileError(null)
-    if (file && file.size > MAX_FILE_BYTES) {
-      setFileError('File size must not exceed 10 MB.')
-      setSelectedFile(null)
-      return false
+    if (file) {
+      const lower = file.name.toLowerCase()
+      if (!lower.endsWith('.pdf') && !lower.endsWith('.docx') && !lower.endsWith('.txt')) {
+        setFileError('Only .pdf, .docx, and .txt resume files are supported.')
+        setSelectedFile(null)
+        return false
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        setFileError('File size must not exceed 10 MB.')
+        setSelectedFile(null)
+        return false
+      }
     }
     setSelectedFile(file)
     return true
@@ -182,10 +198,19 @@ export function ResumeJDInputScreen() {
       <div className={styles.hero}>
         <div>
           <h1>Upload Your Resume</h1>
-          <p className={styles.subtitle}>
-            Provide your resume and target job description. We extract verifiable candidate facts
-            and find the smallest truthful edits needed to clear the simulated ATS threshold.
-          </p>
+            <p className={styles.subtitle}>
+              Provide your resume and target job description. We extract verifiable candidate facts
+              and find the smallest truthful edits needed to clear the simulated ATS threshold.
+            </p>
+            {llmStatusQuery.data && (
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
+                <strong>AI Mode:</strong>{' '}
+                {llmStatusQuery.data.available
+                  ? `OpenAI Enhanced (${llmStatusQuery.data.model ?? 'configured'}) — `
+                  : 'Local AI Mode (SBERT + spaCy + NLI) — '}
+                {llmStatusQuery.data.disclosure}
+              </p>
+            )}
         </div>
         <div className={styles.heroActions}>
           <button
@@ -291,7 +316,7 @@ export function ResumeJDInputScreen() {
 
             {mode === 'upload' ? (
               <div className={styles.field}>
-                <label htmlFor="resume-file">Resume file (.pdf, .docx)</label>
+                <label htmlFor="resume-file">Resume file (.pdf, .docx, .txt)</label>
                 <div
                   className={`${styles.dropzone} ${isDragging ? styles.dropzoneActive : ''}`}
                   onDragOver={e => {
@@ -304,12 +329,12 @@ export function ResumeJDInputScreen() {
                   <input
                     id="resume-file"
                     type="file"
-                    accept=".pdf,.docx"
+                    accept=".pdf,.docx,.txt"
                     className={styles.fileInput}
                     onChange={handleFileChange}
                   />
                   <span className={styles.dropzoneHint}>
-                    Drag &amp; drop or browse — supports PDF (with OCR fallback) and Word (.docx) files (max 10 megabytes)
+                    Drag &amp; drop or browse — supports PDF (with OCR fallback), Word (.docx), and plain text (.txt) files (max 10 megabytes)
                   </span>
                   {selectedFile && (
                     <span className={styles.filePill}>

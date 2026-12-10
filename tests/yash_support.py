@@ -21,6 +21,7 @@ from backend.app.models.proposed_edit import (
     proposed_edit_facts,
     proposed_edit_requirements,
 )
+from backend.app.models.recourse_run import RecourseRun
 from backend.app.models.resume_document import ResumeDocument
 from backend.app.models.resume_version import ResumeVersion
 from backend.app.services.ats_scorer import DISCLOSURE, ScoreResult
@@ -48,6 +49,7 @@ def make_session() -> Session:
         JobDescription,
         JobRequirement,
         ResumeVersion,
+        RecourseRun,
         ProposedEdit,
         ExperimentRun,
     ):

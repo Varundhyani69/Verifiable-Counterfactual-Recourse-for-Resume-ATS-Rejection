@@ -20,6 +20,11 @@ export interface ExperimentRunSummary {
   created_at: string
   threshold?: number
   total_edit_cost?: number
+  model_configuration?: Record<string, unknown> | null
+  token_usage?: Record<string, number> | null
+  estimated_cost_usd?: number | null
+  duration_ms?: number | null
+  status?: string
   grounding_metrics?: {
     evidence_grounding_rate?: number
     unsupported_claim_rate?: number

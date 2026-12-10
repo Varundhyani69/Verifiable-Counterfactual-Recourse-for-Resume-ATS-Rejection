@@ -37,6 +37,7 @@ Requirements: 8.1–8.6
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Literal
 
@@ -48,6 +49,8 @@ from backend.app.models.candidate_fact import CandidateFact
 from backend.app.models.enums import VerificationStatus
 from backend.app.models.job_requirement import JobRequirement
 from backend.app.models.proposed_edit import ProposedEdit
+
+_logger = logging.getLogger(__name__)
 
 # ── Pydantic data models ──────────────────────────────────────────────────────
 
@@ -261,19 +264,16 @@ def build_card(
     edit: ProposedEdit,
     facts: list[CandidateFact],
     requirements: list[JobRequirement],
+    *,
+    ats_score_before: float | None = None,
+    ats_score_after: float | None = None,
+    enable_llm: bool = True,
 ) -> ExplanationCard:
     """
     Build an ExplanationCard for a single ProposedEdit.
 
-    Args:
-        edit:         The ProposedEdit to explain.
-        facts:        Grounding CandidateFacts linked to this edit.
-        requirements: Addressed JobRequirements linked to this edit.
-
-    Returns:
-        ExplanationCard with all 7 required fields non-null.
-
-    Requirements: 8.1, 8.2
+    Uses deterministic prose first and optionally refines via OpenAI when
+    LLM_ENABLED=true and configured, always falling back cleanly on error.
     """
     edit_type_str = (
         edit.edit_type.value
@@ -295,6 +295,25 @@ def build_card(
         if hasattr(edit.verification_status, "value")
         else str(edit.verification_status)
     )
+
+    if enable_llm:
+        try:
+            from backend.app.services import llm_service
+
+            if llm_service.resolve_llm_status().get("ready"):
+                llm_out, _ = llm_service.generate_enhanced_explanation(
+                    original_text=edit.original_text or "",
+                    proposed_text=edit.proposed_text or "",
+                    evidence_claims=[f.claim_text for f in facts],
+                    requirement_texts=[r.requirement_text for r in requirements],
+                    edit_cost=float(edit.edit_cost or 0.0),
+                    score_contribution=float(edit.score_contribution or 0.0),
+                    verification_status=status_str,
+                )
+                prose = llm_out.prose_description
+                ats_reason = llm_out.ats_improvement_reason
+        except Exception as exc:
+            _logger.warning("LLM explanation enhancement fell back to deterministic text: %s", exc)
 
     is_needs_confirmation = (
         status_str == VerificationStatus.NEEDS_CONFIRMATION.value
