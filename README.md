@@ -264,10 +264,10 @@ The project is divided equally across all six team members:
 | Member | Role | Work Owned |
 |---|---|---|
 | **Varun** | **Platform & Recourse Engine** | FastAPI setup, DB models & migrations (`alembic/`), shared ML model caching (`ml_models.py`), 6-strategy counterfactual edit generation (`recourse_engine.py`), and recourse generation tests |
-| **Vaishnavi** | **ATS Scoring & Verification** | Weighted Skill Overlap + SBERT ATS scorer (`ats_scorer.py`), 4-step NLI + NER verifier (`verifier.py`), `/api/analysis` endpoint, ATS Analysis UI with skill diagnostics, and scoring/verification tests |
+| **Yash** | **ATS Scoring & Verification** | Weighted Skill Overlap + SBERT ATS scorer (`ats_scorer.py`), 4-step NLI + NER verifier (`verifier.py`), `/api/analysis` endpoint, ATS Analysis UI with skill diagnostics, and scoring/verification tests |
 | **Vipul** | **Ingestion, Extraction & Input UI** | PDF/DOCX/manual ingestion with OCR fallback (`ingestion_service.py`), NER evidence extraction (`evidence_extractor.py`), experiment logging (`experiment_logger.py`), Input UI + dynamic New/Old Sample generator, and ingestion/input tests |
 | **Dhruv** | **JD Analysis & Evidence Review** | Canonical job requirement analyzer (`jd_analyzer.py`), Evidence Bank API & claim management (`evidence_bank.py`), actionable evidence guidance (`evidenceGuidance.ts`), Candidate Evidence Review UI with bulk controls, and JD/evidence tests |
-| **Yash** | **Optimizer, Explanations & App Shell** | Bounded subset optimizer & edit-cost minimization (`optimizer.py`), dynamic explanation cards & confirm/reject logic (`explanation_service.py`), React routing/shell/API layer, Recommendations UI, and optimizer/UI tests |
+| **Vaishnavi** | **Optimizer, Explanations & App Shell** | Bounded subset optimizer & edit-cost minimization (`optimizer.py`), dynamic explanation cards & confirm/reject logic (`explanation_service.py`), React routing/shell/API layer, Recommendations UI, and optimizer/UI tests |
 | **Shahin** | **Export, Baselines & Research Suite** | Immutable `.txt`/PDF resume export (`export_service.py`), `original_resume` & `generic_llm` baseline comparison engine (`baseline_service.py`), Comparison & Research Dashboard UIs, Research CLI (`research_cli.py`), and E2E workflow tests |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for branch conventions and PR guidelines.
