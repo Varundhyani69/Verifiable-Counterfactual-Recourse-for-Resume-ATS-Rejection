@@ -11,10 +11,10 @@ Create branches using `<your-name>/<task-slug>` aligned with our equal project o
 | Member | Role | Example Branches |
 |---|---|---|
 | **Varun** | **Platform & Recourse Engine** | `varun/db-schema` · `varun/ml-models` · `varun/recourse-engine` |
-| **Vaishnavi** | **ATS Scoring & Verification** | `vaishnavi/ats-scorer` · `vaishnavi/verifier` · `vaishnavi/analysis-ui` |
+| **Yash** | **ATS Scoring & Verification** | `yash/ats-scorer` · `yash/verifier` · `yash/analysis-ui` |
 | **Vipul** | **Ingestion, Extraction & Input UI** | `vipul/ingestion-service` · `vipul/evidence-extractor` · `vipul/input-ui` |
 | **Dhruv** | **JD Analysis & Evidence Review** | `dhruv/jd-analyzer` · `dhruv/evidence-bank` · `dhruv/evidence-ui` |
-| **Yash** | **Optimizer, Explanations & App Shell** | `yash/optimizer` · `yash/explanations` · `yash/recommendations-ui` |
+| **Vaishnavi** | **Optimizer, Explanations & App Shell** | `vaishnavi/optimizer` · `vaishnavi/explanations` · `vaishnavi/recommendations-ui` |
 | **Shahin** | **Export, Baselines & Research Suite** | `shahin/export-service` · `shahin/baselines-cli` · `shahin/dashboard-e2e` |
 
 ---
@@ -88,8 +88,8 @@ Each team member owns an end-to-end vertical slice across backend, API, UI, and 
 1. **Foundation & Recourse (`Varun`)**: FastAPI app, SQLAlchemy models/migrations, `ml_models.py`, and `recourse_engine.py`
 2. **Ingestion & Input (`Vipul`)**: PDF/DOCX/manual ingestion, OCR fallback, NER evidence extraction, experiment logging, and Input UI + dynamic sample generator
 3. **JD & Evidence Review (`Dhruv`)**: Requirement analyzer, Evidence Bank API, verification guidance hints, and Evidence Review UI
-4. **Scoring & Verification (`Vaishnavi`)**: Weighted Skill Overlap + SBERT ATS scorer, 4-step NLI verifier, `/api/analysis`, and ATS Analysis UI
-5. **Optimization & Explanations (`Yash`)**: Bounded subset optimizer, dynamic explanation cards, app routing/shell/API layer, and Recommendations UI
+4. **Scoring & Verification (`Yash`)**: Weighted Skill Overlap + SBERT ATS scorer, 4-step NLI verifier, `/api/analysis`, and ATS Analysis UI
+5. **Optimization & Explanations (`Vaishnavi`)**: Bounded subset optimizer, dynamic explanation cards, app routing/shell/API layer, and Recommendations UI
 6. **Export, Baselines & Evaluation (`Shahin`)**: `.txt`/PDF export renderer, baseline simulation (`original_resume` / `generic_llm`), Comparison & Research Dashboard UIs, `research_cli.py`, and E2E tests
 
 ---
