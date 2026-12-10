@@ -32,10 +32,10 @@ git checkout -b <your-name>/<task-slug>
 # 3. Run backend checks & tests
 pytest tests/ -q
 ruff check backend/ tests/ research_cli.py alembic/
-mypy backend/ tests/ research_cli.py alembic/env.py alembic/versions/0001_initial_schema.py
+mypy backend/
 
 # 4. Run frontend checks & tests (inside /frontend)
-npx vitest run
+npm run test
 npm run lint
 npx tsc -b --noEmit
 npm run build
@@ -85,12 +85,12 @@ Include all four sections in every PR description:
 
 Each team member owns an end-to-end vertical slice across backend, API, UI, and tests:
 
-1. **Foundation & Recourse (`Varun`)**: FastAPI app, SQLAlchemy models/migrations, `ml_models.py`, and `recourse_engine.py`
-2. **Ingestion & Input (`Vipul`)**: PDF/DOCX/manual ingestion, OCR fallback, NER evidence extraction, experiment logging, and Input UI + dynamic sample generator
+1. **Foundation & Recourse (`Varun`)**: FastAPI app (with startup `.env` loading), SQLAlchemy models/migrations (`0001`–`0002`, `RecourseRun`), `ml_models.py`, `recourse_engine.py`, and optional `llm_service.py`
+2. **Ingestion & Input (`Vipul`)**: PDF/DOCX/TXT/manual ingestion, OCR fallback, filename sanitization, NER evidence extraction, experiment logging, and Input UI + dynamic sample generator
 3. **JD & Evidence Review (`Dhruv`)**: Requirement analyzer, Evidence Bank API, verification guidance hints, and Evidence Review UI
-4. **Scoring & Verification (`Yash`)**: Weighted Skill Overlap + SBERT ATS scorer, 4-step NLI verifier, `/api/analysis`, and ATS Analysis UI
-5. **Optimization & Explanations (`Vaishnavi`)**: Bounded subset optimizer, dynamic explanation cards, app routing/shell/API layer, and Recommendations UI
-6. **Export, Baselines & Evaluation (`Shahin`)**: `.txt`/PDF export renderer, baseline simulation (`original_resume` / `generic_llm`), Comparison & Research Dashboard UIs, `research_cli.py`, and E2E tests
+4. **Scoring & Verification (`Yash`)**: Weighted Skill Overlap + chunked SBERT ATS scorer, 4-step provenance/NER/NLI verifier, `/api/analysis`, and ATS Analysis UI
+5. **Optimization & Explanations (`Vaishnavi`)**: Bounded subset optimizer, dynamic/LLM explanations, strict acceptance rules, app routing/shell/API layer, and error-safe Recommendations UI
+6. **Export, Baselines & Evaluation (`Shahin`)**: `.txt`/Unicode-safe `.pdf` export renderer, separated `original_resume` / `heuristic_baseline` / OpenAI `generic_llm` baselines, Comparison & Research Dashboard UIs, `research_cli.py`, and E2E tests
 
 ---
 

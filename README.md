@@ -40,10 +40,10 @@
 ```mermaid
 flowchart TB
     subgraph Client ["Frontend UI - React and Vite"]
-        UI1["ResumeJDInputScreen - Samples and ATS Sliders"]
+        UI1["ResumeJDInputScreen - Uploads, Samples, Sliders & AI Mode"]
         UI2["CandidateEvidenceReviewScreen - Hints and Bulk Menu"]
         UI3["ATSAnalysisScreen - Score and Skill Diagnostics"]
-        UI4["CounterfactualRecommendationsScreen - Review Edits"]
+        UI4["CounterfactualRecommendationsScreen - Select, Confirm/Reject & Safety Guards"]
         UI5["ComparisonScreen and ResearchDashboard"]
     end
 
@@ -161,6 +161,9 @@ Default weights: $w_1 = w_2 = w_3 = w_4 = 0.25$. Fabrication and structural inva
 erDiagram
     RESUME_DOCUMENTS ||--o{ CANDIDATE_FACTS : contains
     RESUME_DOCUMENTS ||--o{ RESUME_VERSIONS : versions
+    RESUME_VERSIONS ||--o{ RECOURSE_RUNS : runs
+    JOB_DESCRIPTIONS ||--o{ RECOURSE_RUNS : benchmarks
+    RECOURSE_RUNS ||--o{ PROPOSED_EDITS : isolates
     RESUME_VERSIONS ||--o{ PROPOSED_EDITS : proposes
     JOB_DESCRIPTIONS ||--o{ JOB_REQUIREMENTS : extracts
     PROPOSED_EDITS }o--o{ CANDIDATE_FACTS : grounded_by
@@ -179,7 +182,8 @@ erDiagram
 | **Frontend** | React 18 (`18.3.1`), Vite 8, TypeScript, TanStack Query v5, React Router v6, Recharts, `diff-match-patch` |
 | **Backend** | Python 3.11+, FastAPI (`0.111.0`), Pydantic v2 (`2.7.1`), Uvicorn |
 | **Database & Migrations** | PostgreSQL / SQLite (dev), SQLAlchemy 2 (`2.0.30`), Alembic (`1.13.1`) |
-| **NLP & ML Inference** | `sentence-transformers` (SBERT `all-MiniLM-L6-v2` + Cross-Encoder NLI), `spacy` (`en_core_web_sm`), PyTorch |
+| **NLP & ML Inference** | `sentence-transformers` (chunked SBERT `all-MiniLM-L6-v2` + Cross-Encoder NLI), `spacy` (`en_core_web_sm`), PyTorch |
+| **Optional Generative LLM** | Official `openai` SDK (`>=1.30.0`, Pydantic-validated structured outputs), `python-dotenv` (runtime `.env` loading) |
 | **Document Parsing & Export** | PyMuPDF (`pymupdf`), `python-docx`, `pytesseract`, `reportlab` |
 | **QA & Tooling** | `pytest`, `hypothesis`, `httpx`, `ruff`, `mypy` (strict), Vitest, MSW, Testing Library, ESLint |
 
@@ -262,13 +266,23 @@ Verifiable-Counterfactual-Recourse-for-Resume-ATS-Rejection/
 │       ├── ResearchDashboard.tsx              # Baseline comparison charts & run history
 │       └── __tests__/                         # Screen component Vitest suites
 ├── tests/
-│   ├── unit/                                  # 12 service unit test suites
+│   ├── unit/                                  # 13 service unit test suites (incl. mocked OpenAI suite)
 │   ├── integration/                           # 6 API & database constraint integration suites
 │   └── e2e/test_full_workflow.py              # End-to-end backend pipeline test
+├── experiments/
+│   ├── config_001.yaml                        # Default equal-weight experiment config
+│   └── config_002.yaml                        # Alternate hyperparameter experiment config
+├── .env.example                               # Safe environment template (LLM_ENABLED=false default)
 ├── research_cli.py                            # CLI runner (`run` and `compare`)
+├── setup_windows.ps1                          # One-step Windows PowerShell setup script
 ├── pyproject.toml                             # Dependencies, Ruff & strict Mypy config
 ├── README.md
-└── CONTRIBUTING.md
+├── CONTRIBUTING.md
+├── ARCHITECTURE.md
+├── API_REFERENCE.md
+├── SETUP.md
+├── LLM_INTEGRATION.md
+└── RESEARCH_METHODOLOGY.md
 ```
 
 ---
@@ -279,12 +293,12 @@ The project is divided equally across all six team members:
 
 | Member | Role | Work Owned |
 |---|---|---|
-| **Varun** | **Platform & Recourse Engine** | FastAPI setup, DB models & migrations (`alembic/`), shared ML model caching (`ml_models.py`), 6-strategy counterfactual edit generation (`recourse_engine.py`), and recourse generation tests |
-| **Yash** | **ATS Scoring & Verification** | Weighted Skill Overlap + SBERT ATS scorer (`ats_scorer.py`), 4-step NLI + NER verifier (`verifier.py`), `/api/analysis` endpoint, ATS Analysis UI with skill diagnostics, and scoring/verification tests |
-| **Vipul** | **Ingestion, Extraction & Input UI** | PDF/DOCX/manual ingestion with OCR fallback (`ingestion_service.py`), NER evidence extraction (`evidence_extractor.py`), experiment logging (`experiment_logger.py`), Input UI + dynamic New/Old Sample generator, and ingestion/input tests |
+| **Varun** | **Platform & Recourse Engine** | FastAPI setup (auto `.env` startup loader), DB models, `0001`+`0002` migrations (`RecourseRun` isolation), shared chunked ML caching (`ml_models.py`), `recourse_engine.py`, and optional `llm_service.py` |
+| **Yash** | **ATS Scoring & Verification** | Weighted Skill Overlap + chunked SBERT ATS scorer (`ats_scorer.py`), 4-step provenance/NER/metric/NLI verifier (`verifier.py`), `/api/analysis`, ATS Analysis UI diagnostics, and scoring/verification tests |
+| **Vipul** | **Ingestion, Extraction & Input UI** | PDF/DOCX/TXT/manual ingestion with filename sanitization & OCR fallback (`ingestion_service.py`), NER evidence extraction (`evidence_extractor.py`), telemetry `experiment_logger.py`, Input UI + New/Old Sample generator, and ingestion tests |
 | **Dhruv** | **JD Analysis & Evidence Review** | Canonical job requirement analyzer (`jd_analyzer.py`), Evidence Bank API & claim management (`evidence_bank.py`), actionable evidence guidance (`evidenceGuidance.ts`), Candidate Evidence Review UI with bulk controls, and JD/evidence tests |
-| **Vaishnavi** | **Optimizer, Explanations & App Shell** | Bounded subset optimizer & edit-cost minimization (`optimizer.py`), dynamic explanation cards & confirm/reject logic (`explanation_service.py`), React routing/shell/API layer, Recommendations UI, and optimizer/UI tests |
-| **Shahin** | **Export, Baselines & Research Suite** | Immutable `.txt`/PDF resume export (`export_service.py`), `original_resume` & `generic_llm` baseline comparison engine (`baseline_service.py`), Comparison & Research Dashboard UIs, Research CLI (`research_cli.py`), and E2E workflow tests |
+| **Vaishnavi** | **Optimizer, Explanations & App Shell** | Bounded subset optimizer with strict phone/section/evidence invariants (`optimizer.py`), dynamic/LLM explanations & confirm/reject logic (`explanation_service.py`), React routing/shell/API layer, Recommendations UI (select/deselect & error-safe accept), and optimizer/UI tests |
+| **Shahin** | **Export, Baselines & Research Suite** | Immutable `.txt`/Unicode-safe `.pdf` export (`export_service.py`), separated `original_resume`, `heuristic_baseline` & genuine OpenAI `generic_llm` baselines (`baseline_service.py`), Comparison & Research Dashboard UIs, `research_cli.py`, and E2E tests |
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for branch conventions and PR guidelines.
 
@@ -301,7 +315,8 @@ Interactive Swagger docs are served at `http://127.0.0.1:8000/docs` while runnin
 | **Job Descriptions** | `POST /api/job-descriptions`, `GET /api/job-descriptions/{jd_id}` |
 | **Evidence Bank** | `GET /api/candidates/{candidate_id}/evidence`, `PATCH /api/candidates/{candidate_id}/evidence/{fact_id}` |
 | **ATS Analysis** | `POST /api/analysis` |
-| **Recourse & Verification** | `POST /api/recourse/generate`, `POST /api/recourse/{resume_version_id}/verify`, `PATCH /api/recourse/edits/{edit_id}/status`, `POST /api/recourse/{resume_version_id}/accept` |
+| **Recourse & Verification** | `POST /api/recourse/generate`, `POST /api/recourse/{resume_version_id}/verify`, `PATCH /api/recourse/edits/{edit_id}/status`, `POST /api/recourse/{resume_version_id}/accept`, `POST /api/recourse/refine-wording` |
+| **Optional LLM Status** | `GET /api/llm/status` |
 | **Experiments & Baselines** | `POST /api/experiments`, `GET /api/experiments`, `GET /api/experiments/{run_id}`, `GET /api/experiments/{run_id}/report`, `POST /api/experiments/run-baselines` |
 
 ---

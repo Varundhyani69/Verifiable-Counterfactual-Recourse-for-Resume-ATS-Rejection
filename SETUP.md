@@ -77,6 +77,7 @@ uvicorn backend.app.main:app --host 127.0.0.1 --port 8000
 ```
 
 > First ATS analysis or verification downloads HuggingFace Sentence-BERT (`all-MiniLM-L6-v2`) and Cross-Encoder NLI (`cross-encoder/nli-MiniLM2-L6-H768`) weights once and caches them locally.
+> `backend/app/main.py` automatically loads `.env` (`override=False`) at server startup (skipped during `pytest`), so edits to `LLM_ENABLED` or `OPENAI_API_KEY` take effect on server restart.
 
 ### 2. Start Frontend (`http://localhost:5173`)
 

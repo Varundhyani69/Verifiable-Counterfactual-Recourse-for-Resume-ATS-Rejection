@@ -25,6 +25,7 @@ LLM_MODEL=
 
 - **Credential precedence**: `OPENAI_API_KEY` -> `LLM_API_KEY`
 - **Model precedence**: `OPENAI_MODEL` -> `LLM_MODEL` -> `gpt-4o-mini`
+- **Automatic `.env` loading**: `backend/app/main.py` loads `.env` (`load_dotenv(override=False)`) on FastAPI server startup while skipping `.env` during automated `pytest` runs so tests stay deterministic.
 - Missing API key when `LLM_ENABLED=true` does not crash startup; requested LLM actions return a clear HTTP `503` `LLM_NOT_CONFIGURED` / `LLM_CONFIGURATION_ERROR` envelope while all local endpoints continue working.
 
 ---
